@@ -13,6 +13,37 @@ from app.modules.integraciones.routes import ClaveIntegracion, ConsultaIntegraci
 
 
 class InboxTest(unittest.TestCase):
+    def test_salida_unificada_respeta_permiso_y_filtro(self):
+        app = create_app()
+        cliente = app.test_client()
+        ruta = '/api/v1/integraciones/salida'
+        modulo = 'app.modules.integraciones.routes'
+        pagina = {'hayMas': False, 'siguienteCursor': None}
+        with patch(f'{modulo}.identidad_externa', return_value=(None, None, 'leer_ambos', 'id')), patch(
+            f'{modulo}.db.session.scalar', return_value=True,
+        ) as consumir, patch(f'{modulo}.db.session.commit'), patch(
+            f'{modulo}.db.session.execute',
+        ) as leer:
+            leer.return_value.mappings.return_value.all.return_value = []
+            respuesta = cliente.get(ruta)
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertEqual(respuesta.json, {
+                'clientes': [], 'proveedores': [],
+                'paginacion': {'clientes': pagina, 'proveedores': pagina},
+            })
+            consumir.assert_called_once()
+            self.assertEqual(leer.call_count, 2)
+        with patch(f'{modulo}.identidad_externa', return_value=(None, None, 'leer_clientes', 'id')), patch(
+            f'{modulo}.db.session.scalar', return_value=True,
+        ) as consumir, patch(f'{modulo}.db.session.commit'), patch(f'{modulo}.db.session.execute') as leer:
+            leer.return_value.mappings.return_value.all.return_value = []
+            self.assertEqual(cliente.get(ruta + '?tipo=proveedores').status_code, 401)
+            self.assertEqual(cliente.get(ruta + '?tipo=clientes&tipo=proveedores').status_code, 400)
+            consumir.assert_not_called()
+            respuesta = cliente.get(ruta + '?tipo=clientes')
+            self.assertEqual(respuesta.json, {'clientes': [], 'paginacion': {'clientes': pagina}})
+            self.assertEqual(cliente.get(ruta + '/clientes').json, {'datos': [], 'paginacion': pagina})
+
     def test_named_keys_coexist_and_revoking_one_preserves_the_other(self):
         app = create_app()
         app.config.update(TESTING=True, JWT_SECRET_KEY='jwt-local-para-probar-integraciones',
@@ -32,10 +63,12 @@ class InboxTest(unittest.TestCase):
             app.config.update(INTEGRACIONES_VIGENCIA_DIAS=10, INTEGRACIONES_VIGENCIA_MAX_DIAS=40)
             config = cliente.get(ruta, headers=admin).json
             self.assertEqual((config['vigencia_dias'], config['vigencia_max_dias']), (10, 40))
-            fuera_de_rango = cliente.post(ruta, headers=admin, json={'nombre': 'Prueba', 'vigencia_dias': 41})
+            fuera_de_rango = cliente.post(ruta, headers=admin, json={'nombre': 'Prueba', 'permiso': 'clientes', 'vigencia_dias': 41})
             self.assertEqual(fuera_de_rango.status_code, 400)
             conector_a = cliente.post(ruta, headers=admin, json={'nombre': 'AcadeSys', 'permiso': 'clientes', 'vigencia_dias': 30})
-            conector_b = cliente.post(ruta, headers=admin, json={'nombre': 'Otro sistema'})
+            sin_permiso = cliente.post(ruta, headers=admin, json={'nombre': 'Prueba'})
+            self.assertEqual(sin_permiso.status_code, 400)
+            conector_b = cliente.post(ruta, headers=admin, json={'nombre': 'Otro sistema', 'permiso': 'ambos'})
             self.assertEqual(conector_a.status_code, 201)
             self.assertEqual(conector_b.status_code, 201)
             a, b = conector_a.json, conector_b.json

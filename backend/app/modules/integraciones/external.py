@@ -108,7 +108,7 @@ def consultar(url, token):
 def separar(datos, tipo=None):
     if isinstance(datos, dict):
         colecciones = {nombre: datos[nombre] for nombre in ('clientes', 'proveedores') if nombre in datos}
-        lista = datos.get('data')
+        lista = datos.get('data', datos.get('datos'))
     else:
         colecciones = {}
         lista = datos

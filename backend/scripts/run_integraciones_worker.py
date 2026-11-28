@@ -20,4 +20,5 @@ if __name__ == '__main__':
             app.logger.error('Integration worker failed (%s); the job remains queued.', type(error).__name__)
             return False
 
-    worker_loop(process, once='--once' in sys.argv)
+    worker_loop(process, once='--once' in sys.argv,
+                idle_seconds=app.config['INTEGRACIONES_WORKER_ESPERA_SEGUNDOS'])

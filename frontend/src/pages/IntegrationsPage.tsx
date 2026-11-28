@@ -15,7 +15,7 @@ type Solicitud = {
   recibido_en: string
   revisado_por: number | null
   revisado_en: string | null
-  modo?: 'NUEVO' | 'ACTUALIZAR' | 'YA_REGISTRADO' | 'REVISAR'
+  modo?: 'NUEVO' | 'ACTUALIZAR' | 'CLASIFICAR' | 'YA_REGISTRADO' | 'REVISAR'
   cambios?: Record<string, { anterior: string | null; nuevo: string | null }>
   revision?: string
   id_registro: string | null
@@ -28,9 +28,17 @@ type ClaveAPI = {
   nombre: string
   id_local: number
   creado_en: string
-  permiso: Tipo | 'ambos' | 'leer_clientes'
+  permiso: Tipo | 'ambos' | 'leer_clientes' | 'leer_proveedores' | 'leer_ambos'
   vence_en: string | null
   revocado_en: string | null
+}
+const permisosClave: Record<ClaveAPI['permiso'], string> = {
+  leer_clientes: 'Leer clientes',
+  leer_proveedores: 'Leer proveedores',
+  leer_ambos: 'Leer clientes y proveedores',
+  clientes: 'Recibir clientes',
+  proveedores: 'Recibir proveedores',
+  ambos: 'Recibir clientes y proveedores',
 }
 type Conteo = { recibidos: number; nuevos: number; repetidos: number; invalidos: number; cambios?: number; duplicados_respuesta?: number }
 type DetalleConsulta = { registros: Solicitud[]; respuesta: Record<string, unknown> }
@@ -64,6 +72,7 @@ type Historial = {
   }[]
   hay_mas: boolean
   entradas_pendientes: Partial<Record<Tipo, number>>
+  actualizacion_ms: number
 }
 const tipos = { clientes: 'Clientes', proveedores: 'Proveedores' } as const
 type Bandeja = {
@@ -151,7 +160,7 @@ export function IntegrationsPage() {
   const [actualizacion, setActualizacion] = useState(0)
   const [formularioClave, setFormularioClave] = useState(false)
   const [nombreClave, setNombreClave] = useState('')
-  const [permiso, setPermiso] = useState<ClaveAPI['permiso']>('leer_clientes')
+  const [permiso, setPermiso] = useState<ClaveAPI['permiso'] | ''>('')
   const [vigencia, setVigencia] = useState('')
   const [configVigencia, setConfigVigencia] = useState<{ dias: number; maximo: number } | null>(null)
   const [consultaAbierta, setConsultaAbierta] = useState<string | null>(null)
@@ -183,13 +192,19 @@ export function IntegrationsPage() {
   const [error, setError] = useState('')
   const clavePropia = claveGenerada?.id_local === localActivo?.id_local ? claveGenerada?.clave : undefined
   const base = API_BASE_URL.replace(/\/$/, '') + '/v1/integraciones'
-  const urlLectura = new URL(`${base}/salida/clientes`, window.location.origin).href
+  const urlSalida = new URL(`${base}/salida`, window.location.origin)
+  const urlsLectura: Partial<Record<ClaveAPI['permiso'], string>> = {
+    leer_clientes: new URL('?tipo=clientes', urlSalida).href,
+    leer_proveedores: new URL('?tipo=proveedores', urlSalida).href,
+    leer_ambos: urlSalida.href,
+  }
 
+  const intervaloMs = historial?.actualizacion_ms
   useEffect(() => {
-    if (!seguimiento) return
-    const timer = window.setInterval(() => setActualizacion(valor => valor + 1), 5000)
+    if (!seguimiento || !intervaloMs) return
+    const timer = window.setInterval(() => setActualizacion(valor => valor + 1), intervaloMs)
     return () => window.clearInterval(timer)
-  }, [seguimiento])
+  }, [seguimiento, intervaloMs])
 
   useEffect(() => {
     if (!token || seccion !== 'bandeja' || !consultaRevision) return
@@ -294,7 +309,7 @@ export function IntegrationsPage() {
       setClaveGenerada(datos)
       setFormularioClave(false)
       setNombreClave('')
-      setPermiso('leer_clientes')
+      setPermiso('')
       setRevisionClaves(vez => vez + 1)
     } catch (fallo) {
       setErrorClaves(String((fallo as Error).message))
@@ -344,11 +359,11 @@ export function IntegrationsPage() {
     }
   }
 
-  async function enviarDecision(item: Solicitud, accion: 'agregar' | 'actualizar' | 'descartar') {
+  async function enviarDecision(item: Solicitud, accion: 'agregar' | 'actualizar' | 'descartar', tipoPersona?: string) {
     const respuesta = await fetch(`${base}/bandeja/${item.id}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accion, revision: item.revision, ids_categorias: categorias[item.id] }),
+      body: JSON.stringify({ accion, tipo_persona: tipoPersona, revision: item.revision, ids_categorias: categorias[item.id] }),
     })
     const resultado = await respuesta.json()
     if (!respuesta.ok || resultado.estado === 'ERROR') {
@@ -357,7 +372,7 @@ export function IntegrationsPage() {
     return resultado.estado as Solicitud['estado']
   }
 
-  async function revisar(items: Solicitud[], accion: 'agregar' | 'actualizar' | 'descartar') {
+  async function revisar(items: Solicitud[], accion: 'agregar' | 'actualizar' | 'descartar', tipoPersona?: string) {
     setOcupado('revision')
     setError('')
     setAviso('')
@@ -367,7 +382,7 @@ export function IntegrationsPage() {
     try {
       for (const item of items) {
         try {
-          const estado = await enviarDecision(item, accion)
+          const estado = await enviarDecision(item, accion, tipoPersona)
           if (estado === 'YA_REGISTRADO') repetidos += 1
           else completados += 1
         } catch (fallo) {
@@ -464,7 +479,8 @@ export function IntegrationsPage() {
           const editable = (item.estado === 'PENDIENTE' || item.estado === 'ERROR') && item.modo !== 'YA_REGISTRADO'
           const alta = !item.modo || item.modo === 'NUEVO'
           const etiqueta = item.modo === 'YA_REGISTRADO' ? 'Ya registrado'
-            : item.modo === 'ACTUALIZAR' ? 'Cambios por revisar' : estados[item.estado]
+            : item.modo === 'ACTUALIZAR' ? 'Cambios por revisar'
+              : item.modo === 'CLASIFICAR' ? 'Sin clasificar' : estados[item.estado]
           const requiereCategoria = item.tipo === 'proveedores' && !categorias[item.id]?.length
           const abierto = detalleAbierto === item.id
           const recibido = new Date(item.recibido_en)
@@ -503,6 +519,18 @@ export function IntegrationsPage() {
               <div id={`solicitud-${item.id}`} className="integration-request-detail-body">
                 <h3>Detalle de {nombre}</h3>
                 {item.mensaje && <p>{item.mensaje}</p>}
+                {item.modo === 'CLASIFICAR' && <form className="integration-actions" onSubmit={evento => {
+                  evento.preventDefault()
+                  const personaElegida = new FormData(evento.currentTarget).get('tipo_persona')
+                  if (typeof personaElegida === 'string' && personaElegida) void revisar([item], 'agregar', personaElegida)
+                }}>
+                  <label>Tipo de persona <select name="tipo_persona" defaultValue="" required>
+                    <option value="">Selecciona un tipo</option>
+                    <option value="NATURAL">{tiposPersona.NATURAL}</option>
+                    <option value="JURIDICA">{tiposPersona.JURIDICA}</option>
+                  </select></label>
+                  <button className="integration-primary" type="submit" disabled={ocupado !== null}>Agregar cliente</button>
+                </form>}
                 {item.modo === 'ACTUALIZAR' && <>
                   <table className="integration-change-table" aria-label="Cambios en el cliente">
                     <thead><tr><th scope="col">Campo</th><th scope="col">Actual</th><th scope="col">Propuesto</th></tr></thead>
@@ -561,14 +589,7 @@ export function IntegrationsPage() {
       {Object.entries(seccionesIntegracion).map(([ruta, titulo]) =>
         <Link key={ruta} to={`/home/integraciones/${ruta}`} aria-current={seccion === ruta ? 'page' : undefined}>{titulo}</Link>)}
     </nav>
-    <div className="integration-panels" hidden={seccion !== 'claves' && seccion !== 'consulta'}>
-      <section className="integration-help" hidden={seccion !== 'claves'} aria-labelledby="mis-endpoints">
-        <h2 id="mis-endpoints">Nuestra API</h2>
-        <div className="integration-copy">
-          <label>URL para compartir clientes<input className="integration-endpoint" readOnly value={urlLectura} /></label>
-          <button type="button" onClick={() => void copiar(urlLectura)}><Copy size={16} aria-hidden="true" />Copiar URL</button>
-        </div>
-      </section>
+    <div className="integration-panels" hidden={seccion !== 'consulta'}>
       <form className="integration-help integration-query-form" hidden={seccion !== 'consulta'} autoComplete="off" onSubmit={e => { e.preventDefault(); void solicitar() }}>
         <h2>Consultar otra API</h2>
         <label>URL del otro programa<input type="text" inputMode="url" autoComplete="off" required value={url}
@@ -601,15 +622,15 @@ export function IntegrationsPage() {
       </div>
       {formularioClave && <form className="integration-help integration-create-key" onSubmit={evento => {
         evento.preventDefault()
-        if (nombreClave.trim() && ocupado === null) void generarClave()
+        if (nombreClave.trim() && permiso && ocupado === null) void generarClave()
       }}>
         <h2>Nueva clave de Barbarito</h2>
         <label>Nombre<input value={nombreClave} onChange={evento => setNombreClave(evento.target.value)} maxLength={80} required /></label>
-        <label>Permiso<select value={permiso} onChange={evento => setPermiso(evento.target.value as ClaveAPI['permiso'])}>
-          <option value="leer_clientes">Leer clientes</option>
-          <option value="ambos">Recibir clientes y proveedores</option>
-          <option value="clientes">Recibir solo clientes</option>
-          <option value="proveedores">Recibir solo proveedores</option>
+        <label>Permiso<select required value={permiso} onChange={evento => setPermiso(evento.target.value as ClaveAPI['permiso'] | '')}>
+          <option value="">Selecciona un permiso</option>
+          <option value="leer_clientes">{permisosClave.leer_clientes}</option>
+          <option value="leer_proveedores">{permisosClave.leer_proveedores}</option>
+          <option value="leer_ambos">{permisosClave.leer_ambos}</option>
         </select></label>
         <label>Caducidad en días
           <input type="number" min={1} max={configVigencia?.maximo} step={1} value={vigencia}
@@ -618,7 +639,7 @@ export function IntegrationsPage() {
         </label>
         <div className="integration-actions">
           <button type="button" disabled={ocupado !== null} onClick={() => { setFormularioClave(false); setErrorClaves('') }}>Cancelar</button>
-          <button className="integration-primary" type="submit" disabled={ocupado !== null || !nombreClave.trim()}>Crear clave</button>
+          <button className="integration-primary" type="submit" disabled={ocupado !== null || !nombreClave.trim() || !permiso}>Crear clave</button>
         </div>
       </form>}
         {clavePropia && <div className="integration-copy">
@@ -649,11 +670,18 @@ export function IntegrationsPage() {
                 </button>
               </div>
             </td>
-            <td>{clave.permiso === 'leer_clientes' ? 'Leer clientes' : clave.permiso === 'ambos' ? 'Recibir clientes y proveedores' : `Recibir ${tipos[clave.permiso].toLowerCase()}`}</td>
+            <td>{permisosClave[clave.permiso]}</td>
             <td>{clave.vence_en ? new Date(clave.vence_en).toLocaleString('es-PE') : 'Sin caducidad'}</td>
             <td>{new Date(clave.creado_en).toLocaleDateString('es-PE')}</td>
-            <td>{!clave.revocado_en && <button type="button" disabled={ocupado !== null}
-              onClick={() => void revocarClave(clave)} aria-label={`Revocar clave de ${clave.nombre}`}>Revocar</button>}</td>
+            <td><div className="integration-request-actions">
+              {urlsLectura[clave.permiso] && <button type="button"
+                onClick={() => void copiar(urlsLectura[clave.permiso] ?? '')}
+                aria-label={`Copiar URL de ${clave.nombre}`}>
+                <Copy size={16} aria-hidden="true" />Copiar URL
+              </button>}
+              {!clave.revocado_en && <button type="button" disabled={ocupado !== null}
+                onClick={() => void revocarClave(clave)} aria-label={`Revocar clave de ${clave.nombre}`}>Revocar</button>}
+            </div></td>
           </tr>)}</tbody>
         </table>
       </div>}

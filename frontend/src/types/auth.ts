@@ -26,6 +26,7 @@ export interface OpcionMenu {
 
 export interface PerfilDisponible {
   puede_administrar_integraciones?: boolean
+  puede_administrar_salon?: boolean
   id_perfil: number
   nombre: string
   descripcion: string

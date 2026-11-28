@@ -23,3 +23,6 @@ BEGIN
     END IF;
 END
 $$;
+
+DROP FUNCTION IF EXISTS public.integracion_consumir_lectura(varchar);
+ALTER TABLE public.integracion_clave ALTER COLUMN permiso DROP DEFAULT;

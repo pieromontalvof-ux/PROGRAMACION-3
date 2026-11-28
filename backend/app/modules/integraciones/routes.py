@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
-from sqlalchemy import UniqueConstraint, func, select
+from sqlalchemy import UniqueConstraint, case, func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, HTTPException, NotFound, ServiceUnavailable, Unauthorized
 
@@ -54,7 +54,7 @@ class ClaveIntegracion(db.Model):
     id_local = db.Column(db.Integer, nullable=False)
     nombre = db.Column(db.String(80), nullable=False)
     origen = db.Column(db.String(120), nullable=False)
-    permiso = db.Column(db.String(15), nullable=False, default='ambos')
+    permiso = db.Column(db.String(24), nullable=False)
     vence_en = db.Column(db.DateTime(timezone=True))
     revocado_en = db.Column(db.DateTime(timezone=True))
     revocado_por = db.Column(db.Integer)
@@ -191,6 +191,12 @@ def identificar_revision(identidad, cambios):
     return sha256(canonico.encode()).hexdigest()
 
 
+def requiere_clasificacion(item):
+    return bool(item.datos.get('acadesys')) and not inferir_persona(
+        item.datos.get('tipo_documento'), item.datos.get('numero_documento'),
+    )
+
+
 def detalle(item, *, comparar=False):
     resultado = {
         **estado(item), 'id_local': item.id_local, 'origen': item.origen, 'tipo': item.tipo,
@@ -198,9 +204,14 @@ def detalle(item, *, comparar=False):
         'revisado_en': item.revisado_en.isoformat() if item.revisado_en else None,
         'revisado_por': item.revisado_por, 'mensaje': item.mensaje, 'eventos': item.eventos,
     }
+    sin_clasificar = requiere_clasificacion(item)
+    if sin_clasificar:
+        resultado['datos'] = {campo: valor for campo, valor in item.datos.items() if campo != 'tipo_persona'}
     if comparar and item.tipo == 'clientes' and item.estado in ('PENDIENTE', 'ERROR'):
         try:
             modo, identidad, cambios, _ = candidato_cliente(item)
+            if modo == 'NUEVO' and sin_clasificar:
+                modo = 'CLASIFICAR'
             resultado.update(modo=modo, cambios=cambios, revision=identificar_revision(identidad, cambios))
         except (BadRequest, Conflict) as error:
             resultado.update(modo='REVISAR', mensaje=error.description)
@@ -272,32 +283,81 @@ def recibir(tipo):
 @bp.get('/entrada/estado/<uuid:identidad>')
 def seguimiento(identidad):
     local, origen, permiso, _id = identidad_externa()
-    if permiso == 'leer_clientes':
-        raise Forbidden('Esta clave es de lectura de clientes.')
+    if permiso not in ('clientes', 'proveedores', 'ambos'):
+        raise Forbidden('Esta clave es de lectura.')
     item = db.session.scalar(select(Solicitud).filter_by(id=str(identidad), id_local=local, origen=origen))
     if item is None:
         raise NotFound('Solicitud no encontrada.')
     return jsonify(estado(item))
 
 
-@bp.get('/salida/clientes')
-def salida_clientes():
+def _pagina_salida(tipo, posicion, limite):
+    if tipo == 'clientes':
+        filas = func.public.integracion_leer_clientes(posicion, limite + 1).table_valued(
+            'id_cliente', 'nombre', 'tipo_persona', 'tipo_documento',
+            'numero_documento', 'email', 'telefono', 'direccion',
+        )
+        campo_id, etiqueta_id = 'id_cliente', 'idCliente'
+    else:
+        filas = func.public.integracion_leer_proveedores(posicion, limite + 1).table_valued(
+            'id_proveedor', 'nombre', 'datos_comerciales',
+        )
+        campo_id, etiqueta_id = 'id_proveedor', 'idProveedor'
+    registros = db.session.execute(select(filas).order_by(filas.c[campo_id])).mappings().all()
+    datos = []
+    for registro in registros[:limite]:
+        fila = dict(registro)
+        if tipo == 'clientes':
+            persona = inferir_persona(fila['tipo_documento'], fila['numero_documento'])
+            if persona:
+                fila['tipo_persona'] = persona
+        fila[etiqueta_id] = f"BRB-{fila.pop(campo_id)}"
+        canonico = json.dumps(fila, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        datos.append({**fila, 'version': sha256(canonico.encode('utf8')).hexdigest()})
+    hay_mas = len(registros) > limite
+    return datos, {
+        'hayMas': hay_mas,
+        'siguienteCursor': str(registros[limite - 1][campo_id]) if hay_mas else None,
+    }
+
+
+def _posicion_salida(tipo, cursor):
+    if not cursor:
+        return None
+    posicion = UUID(cursor) if tipo == 'clientes' else int(cursor)
+    if str(posicion) != cursor or (tipo == 'proveedores' and not 1 <= posicion <= 2147483647):
+        raise ValueError
+    return posicion
+
+
+@bp.get('/salida', defaults={'tipo': None})
+@bp.get('/salida/clientes', defaults={'tipo': 'clientes'})
+@bp.get('/salida/proveedores', defaults={'tipo': 'proveedores'})
+def salida_catalogo(tipo):
     codigo = 200
     try:
         _local, _origen, permiso, id_clave = identidad_externa()
-        if permiso != 'leer_clientes':
-            raise Unauthorized('Clave de lectura de clientes invalida.')
-        cursor = request.args.get('cursor', '')
+        conjunto = tipo is None
+        autorizados = [recurso for recurso in ('clientes', 'proveedores')
+                       if permiso in (f'leer_{recurso}', 'leer_ambos')]
+        if conjunto:
+            tipo = request.args.get('tipo')
+            if len(request.args.getlist('tipo')) > 1 or tipo not in (None, 'clientes', 'proveedores'):
+                raise BadRequest('Indica tipo clientes o proveedores.')
+        recursos = [tipo] if tipo else autorizados
+        if not recursos or any(recurso not in autorizados for recurso in recursos):
+            alcance = f' de {tipo}' if tipo else ''
+            raise Unauthorized(f'Clave de lectura{alcance} invalida.')
+        cursores = {recurso: f'cursor_{recurso}' if conjunto else 'cursor' for recurso in recursos}
         try:
             limite = int(request.args.get('limite', '50'))
-            if not 1 <= limite <= 100 or any(len(request.args.getlist(k)) > 1 for k in ('limite', 'cursor')):
+            parametros = ['limite', *cursores.values()]
+            if not 1 <= limite <= 100 or any(len(request.args.getlist(k)) > 1 for k in parametros):
                 raise ValueError
-            if cursor:
-                cursor_uuid = UUID(cursor)
-                if str(cursor_uuid) != cursor:
-                    raise ValueError
-            else:
-                cursor_uuid = None
+            posiciones = {
+                recurso: _posicion_salida(recurso, request.args.get(parametro, ''))
+                for recurso, parametro in cursores.items()
+            }
         except ValueError:
             raise BadRequest('Indica un limite de 1 a 100 y un cursor valido.') from None
         permitido = db.session.scalar(select(func.public.integracion_consumir_lectura(
@@ -308,24 +368,13 @@ def salida_clientes():
             respuesta = jsonify(mensaje='Limite de solicitudes por minuto alcanzado.')
             codigo = 429
         else:
-            filas = func.public.integracion_leer_clientes(cursor_uuid, limite + 1).table_valued(
-                'id_cliente', 'nombre', 'tipo_persona', 'tipo_documento',
-                'numero_documento', 'email', 'telefono', 'direccion',
-            )
-            registros = db.session.execute(select(filas).order_by(filas.c.id_cliente)).mappings().all()
-            datos = []
-            for registro in registros[:limite]:
-                cliente = dict(registro)
-                persona = inferir_persona(cliente['tipo_documento'], cliente['numero_documento'])
-                if persona:
-                    cliente['tipo_persona'] = persona
-                cliente['idCliente'] = f"BRB-{cliente.pop('id_cliente')}"
-                canonico = json.dumps(cliente, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
-                datos.append({**cliente, 'version': sha256(canonico.encode('utf8')).hexdigest()})
-            hay_mas = len(registros) > limite
-            respuesta = jsonify(datos=datos, paginacion={
-                'hayMas': hay_mas, 'siguienteCursor': str(registros[limite - 1]['id_cliente']) if hay_mas else None,
-            })
+            datos, paginacion = {}, {}
+            for recurso in recursos:
+                datos[recurso], paginacion[recurso] = _pagina_salida(recurso, posiciones[recurso], limite)
+            if conjunto:
+                respuesta = jsonify(**datos, paginacion=paginacion)
+            else:
+                respuesta = jsonify(datos=datos[tipo], paginacion=paginacion[tipo])
     except (BadRequest, Unauthorized) as error:
         respuesta, codigo = jsonify(mensaje=error.description), error.code
     except SQLAlchemyError:
@@ -370,10 +419,10 @@ def generar_clave(usuario):
     nombre = datos.get('nombre') if isinstance(datos, dict) else None
     if not isinstance(nombre, str) or not 1 <= len(nombre.strip()) <= 80 or not nombre.isprintable():
         raise BadRequest('Indica un nombre de programa de hasta 80 caracteres.')
-    permiso = datos.get('permiso', 'ambos')
+    permiso = datos.get('permiso')
     vigencia = datos.get('vigencia_dias')
-    if permiso not in ('clientes', 'proveedores', 'ambos', 'leer_clientes'):
-        raise BadRequest('Selecciona un permiso valido.')
+    if permiso not in ('clientes', 'proveedores', 'ambos', 'leer_clientes', 'leer_proveedores', 'leer_ambos'):
+        raise BadRequest('Indica explicitamente el permiso de la clave.')
     maximo = current_app.config['INTEGRACIONES_VIGENCIA_MAX_DIAS']
     if vigencia is not None and (type(vigencia) is not int or not 1 <= vigencia <= maximo):
         raise BadRequest(f'Indica una vigencia de 1 a {maximo} dias.')
@@ -410,6 +459,7 @@ def revocar_clave(usuario, identidad):
 @bp.get('/historial/consultas')
 @admin
 def historial_consultas(_usuario):
+    filas_por_pagina = current_app.config['INTEGRACIONES_FILAS_POR_PAGINA']
     pagina = request.args.get('pagina', 1, type=int)
     if not 1 <= pagina <= 100000:
         raise BadRequest('Pagina no valida.')
@@ -425,8 +475,8 @@ def historial_consultas(_usuario):
         ).exists()
         seleccion = seleccion.where(en_curso | pendientes).order_by(en_curso.desc().nulls_last())
     filas = db.session.scalars(seleccion.order_by(ConsultaIntegracion.fecha.desc(), ConsultaIntegracion.id.desc())
-        .offset((pagina - 1) * 25).limit(26)).all()
-    ids = [fila.id for fila in filas[:25]]
+        .offset((pagina - 1) * filas_por_pagina).limit(filas_por_pagina + 1)).all()
+    ids = [fila.id for fila in filas[:filas_por_pagina]]
     conteos = {}
     pendientes_por_tipo = {}
     if ids:
@@ -455,7 +505,8 @@ def historial_consultas(_usuario):
         'reintentar_en': fila.ejecutar_en.isoformat() if fila.estado == 'REINTENTO' else None, 'errores': fila.errores or [],
         'tiene_siguiente': bool(fila.cursor), 'registros': conteos.get(fila.id, {}),
         'pendientes_por_tipo': pendientes_por_tipo.get(fila.id, {}),
-    } for fila in filas[:25]], hay_mas=len(filas) > 25, entradas_pendientes=entradas_pendientes)
+    } for fila in filas[:filas_por_pagina]], hay_mas=len(filas) > filas_por_pagina, entradas_pendientes=entradas_pendientes,
+          actualizacion_ms=current_app.config['INTEGRACIONES_PANTALLA_REFRESCO_MS'])
 
 
 @bp.get('/historial/consultas/<uuid:identidad>')
@@ -560,6 +611,8 @@ def ejecutar_consulta(trabajo):
                     cliente, identidad, version = acadesys.mapear(fila)
                     datos = clientes.validar(cliente)
                     datos['acadesys'] = {'idCliente': identidad, 'version': version}
+                    if not inferir_persona(datos['tipo_documento'], datos['numero_documento']):
+                        datos.pop('tipo_persona', None)
                 else:
                     datos = datos_visibles(nombre, fila)
                     if nombre == 'clientes':
@@ -635,6 +688,7 @@ def procesar_consulta():
 @bp.get('/bandeja')
 @admin
 def bandeja(_usuario):
+    filas_por_pagina = current_app.config['INTEGRACIONES_FILAS_POR_PAGINA']
     filtro = request.args.get('estado', 'PENDIENTE')
     pagina = request.args.get('pagina', 1, type=int)
     if filtro not in ('PENDIENTE', 'ERROR', 'AGREGADO', 'DESCARTADO', 'ACTUALIZADO', 'YA_REGISTRADO', 'TODOS', 'POR_REVISAR') or pagina < 1:
@@ -658,7 +712,12 @@ def bandeja(_usuario):
             raise BadRequest('Identificador de consulta no valido.') from None
         seleccion = seleccion.filter_by(consulta_id=consulta)
     if persona:
-        valor = Solicitud.datos['tipo_persona'].as_string()
+        documento = Solicitud.datos['tipo_documento'].as_string()
+        numero = Solicitud.datos['numero_documento'].as_string()
+        acadesys_sin_persona = Solicitud.datos['acadesys']['idCliente'].as_string().is_not(None) & (
+            numero.is_(None) | ((documento == 'RUC') & func.substr(numero, 1, 2).not_in(('10', '15', '20')))
+        )
+        valor = case((acadesys_sin_persona, None), else_=Solicitud.datos['tipo_persona'].as_string())
         if persona == 'SIN_CLASIFICAR':
             seleccion = seleccion.where(valor.is_(None) | valor.not_in(('NATURAL', 'JURIDICA')))
         else:
@@ -668,9 +727,9 @@ def bandeja(_usuario):
     elif filtro != 'TODOS':
         seleccion = seleccion.filter_by(estado=filtro)
     filas = db.session.scalars(seleccion.order_by(Solicitud.recibido_en.desc(), Solicitud.id.desc())
-                              .offset((pagina - 1) * 25).limit(26)).all()
-    categorias = catalogo.listar_categorias_producto() if any(f.tipo == 'proveedores' for f in filas[:25]) else []
-    return jsonify(solicitudes=[detalle(f, comparar=True) for f in filas[:25]], hay_mas=len(filas) > 25,
+                              .offset((pagina - 1) * filas_por_pagina).limit(filas_por_pagina + 1)).all()
+    categorias = catalogo.listar_categorias_producto() if any(f.tipo == 'proveedores' for f in filas[:filas_por_pagina]) else []
+    return jsonify(solicitudes=[detalle(f, comparar=True) for f in filas[:filas_por_pagina]], hay_mas=len(filas) > filas_por_pagina,
                    categorias=[dict(c) for c in categorias if c['activo']])
 
 
@@ -707,7 +766,13 @@ def revisar(usuario, identidad):
                     elif modo == 'ACTUALIZAR':
                         raise Conflict('Este cliente ya existe. Usa Actualizar para confirmar los cambios.')
                     else:
-                        registro = clientes.crear(item.id_local, item.datos, commit=False)['id_cliente']
+                        alta = item.datos
+                        if requiere_clasificacion(item):
+                            persona = datos.get('tipo_persona')
+                            if persona not in ('NATURAL', 'JURIDICA'):
+                                raise BadRequest('Selecciona el tipo de persona antes de agregar este cliente.')
+                            alta = {**alta, 'tipo_persona': persona}
+                        registro = clientes.crear(item.id_local, alta, commit=False)['id_cliente']
                 else:
                     if accion != 'agregar':
                         raise BadRequest('Solo puedes actualizar clientes desde integraciones.')

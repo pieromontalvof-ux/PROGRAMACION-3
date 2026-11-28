@@ -50,12 +50,12 @@ export function Sidebar({
 
   const menuJerarquico: OpcionMenuConHijos[] = useMemo(
     () => {
-      const opciones = menu.filter(o => [2, 3, 4].includes(perfilActivo?.id_perfil ?? 0) || ![15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 31, 32, 36, 37, 38].includes(o.id_opcion_menu))
-      const movimientos = opciones.find(o => o.id_opcion_menu === 20 && o.permisos.consultar)
+      const opciones = [...menu]
+      const movimientos = opciones.find(o => o.url_menu === '/home/movimientos/registrar' && o.permisos.consultar)
       if (movimientos) opciones.push({...movimientos, id_opcion_menu: -20, codigo: 'SEGUIMIENTO_MOVIMIENTOS', nombre: 'Prestamos y devoluciones', url_menu: '/home/movimientos/seguimiento', orden: movimientos.orden + 1})
       return construirArbolMenu(opciones)
     },
-    [menu, perfilActivo]
+    [menu]
   )
 
   const filterTree = (items: OpcionMenuConHijos[]): OpcionMenuConHijos[] => items.flatMap(item => {
@@ -70,7 +70,7 @@ export function Sidebar({
     permisos: { consultar: true, crear: false, editar: false, revisar: false, cerrar: false, desactivar: false, reactivar: false, eliminar: false, configurar: false },
     hijos: [
       { id: -101, nombre: 'Conversación', ruta: '/home/asistente-ia' },
-      ...(perfilActivo.id_perfil === 1 ? [
+      ...(perfilActivo.puede_administrar_integraciones ? [
         { id: -102, nombre: 'Mapa de agentes', ruta: '/home/asistente-ia/agentes' },
         { id: -103, nombre: 'Archivos de agentes', ruta: '/home/asistente-ia/archivos' },
         { id: -104, nombre: 'Permisos de agentes', ruta: '/home/asistente-ia/permisos' },
@@ -154,12 +154,12 @@ export function Sidebar({
           </div>
           {menuJerarquico.length > 0 || perfilActivo ? (
             <ul className="sidebar-menu">
-              {matches('Tiendas') && perfilActivo?.id_perfil === 1 && menu.some(m => m.id_opcion_menu === 2 && m.permisos.consultar) &&
+              {matches('Tiendas') && perfilActivo?.puede_administrar_integraciones && menu.some(m => m.url_menu === '/home/usuarios' && m.permisos.consultar) &&
                 <li className="sidebar-item"><NavLink to="/home/tiendas" onClick={cerrarEnMovil} className={({ isActive }) => `sidebar-link ${isActive ? 'sidebar-link--active' : ''}`}><span className="sidebar-link__main"><Store className="sidebar-link__icon" aria-hidden="true" /><span className="sidebar-link__text">Tiendas</span></span></NavLink></li>}
               {visibleIntegrations.map(option => <SidebarItem key={option.id_opcion_menu} opcion={option}
                 alNavegar={cerrarEnMovil} forzarAbierto={Boolean(term)} />)}
               {visibleAssistant.map(option => <SidebarItem key={option.id_opcion_menu} opcion={option} alNavegar={cerrarEnMovil} forzarAbierto={Boolean(term)} />)}
-              {matches('Opciones de salon') && perfilActivo?.id_perfil===2 && <li className="sidebar-item"><NavLink to="/home/opciones-salon" onClick={cerrarEnMovil} className={({isActive})=>`sidebar-link ${isActive?'sidebar-link--active':''}`}><span className="sidebar-link__main"><LayoutGrid className="sidebar-link__icon" aria-hidden="true"/><span className="sidebar-link__text">Opciones de salón</span></span></NavLink></li>}
+              {matches('Opciones de salon') && perfilActivo?.puede_administrar_salon && <li className="sidebar-item"><NavLink to="/home/opciones-salon" onClick={cerrarEnMovil} className={({isActive})=>`sidebar-link ${isActive?'sidebar-link--active':''}`}><span className="sidebar-link__main"><LayoutGrid className="sidebar-link__icon" aria-hidden="true"/><span className="sidebar-link__text">Opciones de salón</span></span></NavLink></li>}
               {visibleMenu.map((opcion) => (
                 <SidebarItem
                   forzarAbierto={Boolean(term)}

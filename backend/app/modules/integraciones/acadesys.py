@@ -37,7 +37,7 @@ def mapear(fila):
     partes = (fila.get(campo) for campo in ('nombres', 'apellidoPaterno', 'apellidoMaterno'))
     nombre = fila.get('nombreCompleto') or ' '.join(p.strip() for p in partes if isinstance(p, str) and p.strip())
     cliente = {
-        'tipo_persona': 'NATURAL', 'nombre': nombre,
+        'nombre': nombre,
         'tipo_documento': fila.get('tipoDocumento'), 'numero_documento': fila.get('numeroDocumento'),
         'email': fila.get('correo'), 'telefono': fila.get('celular'),
     }
