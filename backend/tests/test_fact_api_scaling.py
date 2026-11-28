@@ -2,6 +2,13 @@ import unittest
 
 
 class ScalingPolicyTests(unittest.TestCase):
+    def test_worker_waits_the_configured_interval_when_idle(self):
+        from app.modules.facturacion.scaling import worker_loop
+
+        waits = []
+        worker_loop(lambda: False, sleep=waits.append, should_stop=lambda: bool(waits), idle_seconds=7)
+        self.assertEqual(waits, [7])
+
     def policy(self):
         from app.modules.facturacion.scaling import ScalingPolicy
         return ScalingPolicy(minimum=1,maximum=4,jobs_per_worker=4,grow_seconds=10,idle_seconds=60)

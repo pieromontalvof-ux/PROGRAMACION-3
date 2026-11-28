@@ -43,9 +43,9 @@ class ScalingPolicy:
         return current
 
 
-def worker_loop(process,*,stop_file=None,sleep=time.sleep,once=False,should_stop=lambda:False):
+def worker_loop(process,*,stop_file=None,sleep=time.sleep,once=False,should_stop=lambda:False,idle_seconds=2):
     stop=Path(stop_file) if stop_file else None
     while not (stop and stop.exists()) and not should_stop():
         worked=process()  # Finish the current operation before checking retirement.
         if once:return
-        if not worked and not (stop and stop.exists()):sleep(2)
+        if not worked and not (stop and stop.exists()):sleep(idle_seconds)
