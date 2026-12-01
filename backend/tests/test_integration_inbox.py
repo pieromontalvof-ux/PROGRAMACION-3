@@ -203,6 +203,13 @@ class InboxTest(unittest.TestCase):
                     self.assertIn('DESCARTADO', {fila['estado'] for fila in auditada['registros']})
                     self.assertIn('Cliente externo', {fila['nombre'] for fila in auditada['respuesta']['datos']})
                     pendiente = db.session.scalar(select(Solicitud).filter_by(consulta_id=identidad, tipo='clientes'))
+                    ruta_pendiente = f'/api/v1/integraciones/bandeja/{pendiente.id}'
+                    respuesta_pendiente = client.post(ruta_pendiente, headers=admin, json={'accion': 'agregar'})
+                    self.assertEqual(respuesta_pendiente.json['estado'], 'ERROR')
+                    self.assertIn('documento', respuesta_pendiente.json['mensaje'])
+                    respuesta_pendiente = client.patch(ruta_pendiente, headers=admin,
+                        json={'tipo_documento': 'DNI', 'numero_documento': '12345678'})
+                    self.assertEqual(respuesta_pendiente.status_code, 200)
                     with patch('app.modules.integraciones.routes.clientes.crear',
                                return_value={'id_cliente': 'cliente-prueba'}):
                         revision = client.post(f"/api/v1/integraciones/bandeja/{pendiente.id}",
@@ -258,6 +265,16 @@ class InboxTest(unittest.TestCase):
                     self.assertEqual(fila['datos']['nombre'], 'Ana Prueba')
                     self.assertEqual(fila['datos']['numero_documento'], '12345678')
                     self.assertEqual(fila['datos']['acadesys']['idCliente'], 'ACAD-01')
+                    with patch('app.modules.integraciones.routes.local_actual', return_value=5):
+                        ruta_fila = f'/api/v1/integraciones/bandeja/{fila["id"]}'
+                        invalida = client.patch(ruta_fila, headers=admin, json={'numero_documento': ''})
+                        self.assertEqual(invalida.status_code, 400)
+                        corregida = client.patch(ruta_fila, headers=admin,
+                            json={'telefono': '+51 999 111 222', 'tipo_persona': ''})
+                    self.assertEqual(corregida.status_code, 200)
+                    self.assertEqual(corregida.json['estado'], 'PENDIENTE')
+                    self.assertEqual(corregida.json['datos']['telefono'], '+51 999 111 222')
+                    self.assertEqual(corregida.json['datos']['acadesys'], fila['datos']['acadesys'])
                     revision = '/api/v1/integraciones/bandeja?tipo=clientes&estado=POR_REVISAR'
                     filtrada = client.get(f'{revision}&consulta={identidad}&persona=NATURAL', headers=admin)
                     self.assertEqual([registro['id'] for registro in filtrada.json['solicitudes']], [fila['id']])

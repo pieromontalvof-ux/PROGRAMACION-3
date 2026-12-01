@@ -104,6 +104,9 @@ def migrate_application(url):
                 phase = name
                 migration=(ROOT/'database/migrations'/name).read_text(encoding='utf-8')
                 connection.exec_driver_sql(migration.replace('BEGIN;','').replace('COMMIT;',''), execution_options={'no_parameters': True})
+            phase = '20261201_integraciones_merge_clientes.sql'
+            migration = (ROOT / 'database/migrations' / phase).read_text(encoding='utf-8')
+            connection.exec_driver_sql(migration, execution_options={'no_parameters': True})
             phase = 'unit catalog initialization check'
             if not connection.execute(text("SELECT to_regclass('public.unidad_medida_catalogo_inicializado')")).scalar():
                 phase = '20261126_catalogo_unidades.sql'

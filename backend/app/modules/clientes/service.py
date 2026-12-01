@@ -37,9 +37,9 @@ def validar(data):
         raise BadRequest('Indica el tipo de documento')
     if numero and not documento_valido(documento, numero):
         raise BadRequest('Numero de documento invalido')
-    persona = inferir_persona(documento, numero) or persona
     if persona=='JURIDICA' and documento not in (None,'RUC'):
         raise BadRequest('Una persona juridica utiliza RUC')
+    persona = inferir_persona(documento, numero) or persona
     result.update(tipo_persona=persona,tipo_documento=documento)
     return result
 

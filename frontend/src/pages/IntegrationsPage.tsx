@@ -16,11 +16,13 @@ type Solicitud = {
   revisado_por: number | null
   revisado_en: string | null
   modo?: 'NUEVO' | 'ACTUALIZAR' | 'CLASIFICAR' | 'YA_REGISTRADO' | 'REVISAR'
-  cambios?: Record<string, { anterior: string | null; nuevo: string | null }>
   revision?: string
   id_registro: string | null
   mensaje: string | null
-  eventos: { usuario: number; fecha: string; estado: Solicitud['estado']; mensaje: string }[]
+  motivo_revision?: string | null
+  conflicto_nombre?: boolean
+  cliente_actual?: Record<string, string | null>
+  eventos: { usuario?: number; fecha: string; accion?: string; estado: Solicitud['estado']; mensaje?: string; campos?: string[] }[]
 }
 type Tipo = Solicitud['tipo']
 type ClaveAPI = {
@@ -40,8 +42,9 @@ const permisosClave: Record<ClaveAPI['permiso'], string> = {
   proveedores: 'Recibir proveedores',
   ambos: 'Recibir clientes y proveedores',
 }
-type Conteo = { recibidos: number; nuevos: number; repetidos: number; invalidos: number; cambios?: number; duplicados_respuesta?: number }
-type DetalleConsulta = { registros: Solicitud[]; respuesta: Record<string, unknown> }
+type Aplicacion = { insertados: number; actualizados: number; repetidos: number; omitidos: number }
+type Conteo = { recibidos: number; nuevos: number; repetidos: number; invalidos: number; cambios?: number; duplicados_respuesta?: number; por_comparar?: number; aplicacion?: Aplicacion; aplicacion_error?: boolean }
+type DetalleConsulta = { registros: Solicitud[]; respuesta: Record<string, unknown>; hay_mas: boolean }
 const gruposHistorial = [
   { id: 'todos', etiqueta: 'Todos', estados: [] },
   { id: 'aceptados', etiqueta: 'Aceptados', estados: ['AGREGADO', 'ACTUALIZADO'] },
@@ -67,6 +70,8 @@ type Historial = {
     resumen: Partial<Record<Tipo, Conteo>> | null
     errores: { tipo: Tipo; fila: number; mensaje: string }[]
     tiene_siguiente: boolean
+    puede_reanudar?: boolean
+    paginas_guardadas?: number
     registros: Partial<Record<Solicitud['estado'], number>>
     pendientes_por_tipo: Partial<Record<Tipo, number>>
   }[]
@@ -96,6 +101,7 @@ const tiposPersona = { NATURAL: 'Persona natural', JURIDICA: 'Persona jurídica'
 function TablaHistorial({ registros }: { registros: Solicitud[] }) {
   const [filtro, setFiltro] = useState<(typeof gruposHistorial)[number]['id']>('todos')
   const [busqueda, setBusqueda] = useState('')
+  const [traza, setTraza] = useState<string | null>(null)
   const grupos = gruposHistorial.map(grupo => ({
     ...grupo,
     filas: grupo.id === 'todos' ? registros : registros.filter(fila =>
@@ -119,7 +125,7 @@ function TablaHistorial({ registros }: { registros: Solicitud[] }) {
         onClick={() => setFiltro(grupo.id)}>{grupo.etiqueta} <span>{grupo.filas.length}</span></button>)}
     </div>
     <label className="integration-history-search">
-      <input type="search" aria-label="Buscar entre los registros de la consulta"
+      <input type="search" aria-label="Buscar entre los registros de esta página"
         placeholder="Buscar por nombre, documento o correo" value={busqueda}
         onChange={evento => setBusqueda(evento.target.value)} />
     </label>
@@ -127,22 +133,55 @@ function TablaHistorial({ registros }: { registros: Solicitud[] }) {
       <table aria-label="Resultados de la consulta">
         <thead><tr>
           <th scope="col">Documento</th><th scope="col">Nombre</th><th scope="col">Correo</th>
-          <th scope="col">Tipo</th><th scope="col">Estado</th>
+          <th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Traza</th>
         </tr></thead>
         <tbody>
-          {filas.length === 0 && <tr><td colSpan={5} className="integration-history-empty">No hay registros con estos filtros.</td></tr>}
-          {filas.map(({ fila, nombre, documento, correo }) => <tr key={fila.id}>
+          {filas.length === 0 && <tr><td colSpan={6} className="integration-history-empty">No hay registros con estos filtros.</td></tr>}
+          {filas.map(({ fila, nombre, documento, correo }) => <Fragment key={fila.id}><tr>
             <td>{documento || 'Sin documento'}</td><th scope="row">{nombre}</th>
             <td>{correo || '—'}</td><td>{fila.tipo === 'clientes' ? 'Cliente' : 'Proveedor'}</td>
             <td>
               <span className="integration-request-status" data-status={fila.estado}>{estados[fila.estado]}</span>
               {fila.mensaje && <small>{fila.mensaje}</small>}
             </td>
-          </tr>)}
+            <td><button type="button" aria-expanded={traza === fila.id}
+              onClick={() => setTraza(valor => valor === fila.id ? null : fila.id)}>
+              {traza === fila.id ? 'Ocultar traza' : 'Ver traza'}
+            </button></td>
+          </tr>
+          {traza === fila.id && <tr><td colSpan={6}><TrazaRegistro fila={fila} nombre={nombre} /></td></tr>}
+          </Fragment>)}
         </tbody>
       </table>
     </div>
   </div>
+}
+
+const accionesTraza: Record<string, string> = {
+  consultar: 'Recibido de la API', pendiente_validacion: 'Enviado a revisión',
+  corregir: 'Corrección guardada', aplicar_lote: 'Procesado por lote',
+  agregar: 'Alta en el directorio', actualizar: 'Actualización del directorio',
+  descartar: 'Descartado', mismo_cliente: 'Identidad confirmada',
+  personas_distintas: 'Documentos corregidos',
+}
+const camposTraza: Record<string, string> = {
+  nombre: 'Nombre', tipo_persona: 'Tipo de persona', tipo_documento: 'Tipo de documento',
+  numero_documento: 'Número de documento', email: 'Correo', telefono: 'Teléfono', direccion: 'Dirección',
+}
+
+function TrazaRegistro({ fila, nombre }: { fila: Solicitud; nombre: string }) {
+  const eventos: Solicitud['eventos'] = fila.eventos.length ? fila.eventos : [{ fecha: fila.recibido_en, estado: fila.estado }]
+  return <section className="integration-record-trace" aria-label={`Traza de ${nombre}`}>
+    <h3>Traza de {nombre}</h3>
+    <ol>{eventos.map((evento, indice) => <li key={indice}>
+      <strong>{accionesTraza[evento.accion ?? ''] ?? 'Registro recibido'}</strong>
+      <span>{estados[evento.estado]}</span>
+      <time dateTime={evento.fecha}>{new Date(evento.fecha).toLocaleString('es-PE')}</time>
+      {evento.usuario !== undefined && <span>{evento.accion === 'aplicar_lote' ? 'Solicitado por' : 'Usuario'} {evento.usuario}</span>}
+      {evento.mensaje && <p>{evento.mensaje}</p>}
+      {!!evento.campos?.length && <p>Campos modificados: {evento.campos.map(campo => camposTraza[campo] ?? campo).join(', ')}</p>}
+    </li>)}</ol>
+  </section>
 }
 
 const seccionesIntegracion = {
@@ -164,6 +203,7 @@ export function IntegrationsPage() {
   const [vigencia, setVigencia] = useState('')
   const [configVigencia, setConfigVigencia] = useState<{ dias: number; maximo: number } | null>(null)
   const [consultaAbierta, setConsultaAbierta] = useState<string | null>(null)
+  const [paginaDetalle, setPaginaDetalle] = useState(1)
   const [detalleHistorial, setDetalleHistorial] = useState<{ id: string; datos?: DetalleConsulta; error?: string } | null>(null)
   const [historial, setHistorial] = useState<Historial | null>(null)
   const [paginaHistorial, setPaginaHistorial] = useState(1)
@@ -176,6 +216,7 @@ export function IntegrationsPage() {
   const [claveExterna, setClaveExterna] = useState('')
   const [tipoConsulta, setTipoConsulta] = useState<Tipo | ''>('')
   const [detalleAbierto, setDetalleAbierto] = useState<string | null>(null)
+  const [correccionSinGuardar, setCorreccionSinGuardar] = useState<string | null>(null)
   const [seleccion, setSeleccion] = useState<string[]>([])
   const [mostrarClave, setMostrarClave] = useState(false)
   const [identificadorVisible, setIdentificadorVisible] = useState<string | null>(null)
@@ -273,7 +314,7 @@ export function IntegrationsPage() {
   useEffect(() => {
     if (!token || seccion !== 'historial' || !consultaAbierta) return
     const control = new AbortController()
-    fetch(`${base}/historial/consultas/${consultaAbierta}`, {
+    fetch(`${base}/historial/consultas/${consultaAbierta}?pagina=${paginaDetalle}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: control.signal, cache: 'no-store',
     }).then(async respuesta => {
       const datos = await respuesta.json()
@@ -283,7 +324,7 @@ export function IntegrationsPage() {
       if (!control.signal.aborted) setDetalleHistorial({ id: consultaAbierta, error: String(fallo.message) })
     })
     return () => control.abort()
-  }, [base, consultaAbierta, seccion, token, version])
+  }, [base, consultaAbierta, paginaDetalle, seccion, token, version])
 
   async function copiar(valor: string) {
     try {
@@ -345,7 +386,8 @@ export function IntegrationsPage() {
       const respuesta = await fetch(`${base}/consultar`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(anterior ? { anterior } : { url: url.trim(), clave: claveExterna.trim(), tipo: tipoConsulta || undefined }),
+        body: JSON.stringify(anterior ? { anterior, todas_paginas: true }
+          : { url: url.trim(), clave: claveExterna.trim(), tipo: tipoConsulta || undefined, todas_paginas: true }),
       })
       const datos = await respuesta.json()
       if (!respuesta.ok) throw new Error(datos.mensaje ?? 'No se pudo consultar la API externa.')
@@ -354,6 +396,106 @@ export function IntegrationsPage() {
       setVersion(value => value + 1)
     } catch (fallo) {
       setError(String((fallo as Error).message))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  async function aplicarLote(consulta: string) {
+    setOcupado('revision')
+    setError('')
+    setAviso('')
+    try {
+      const respuesta = await fetch(`${base}/bandeja/lotes/${consulta}`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` },
+      })
+      const resultado = await respuesta.json()
+      if (!respuesta.ok) throw new Error(resultado.mensaje ?? 'No se pudo aplicar el lote.')
+      setAviso(`${resultado.insertados} agregados, ${resultado.actualizados} actualizados, ${resultado.repetidos} repetidos y ${resultado.omitidos} pendientes de revisión.`)
+      setSeleccion([])
+      setVersion(value => value + 1)
+    } catch (fallo) {
+      setError(String((fallo as Error).message))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  async function reanudarConsulta(consulta: string, clave: string) {
+    setOcupado('consulta')
+    setError('')
+    setAviso('')
+    try {
+      const respuesta = await fetch(`${base}/consultar/${consulta}/reanudar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clave }),
+      })
+      const datos = await respuesta.json()
+      if (!respuesta.ok) throw new Error(datos.mensaje ?? 'No se pudo reanudar la consulta.')
+      setAviso('Consulta reanudada desde la última página guardada.')
+      setVersion(valor => valor + 1)
+    } catch (fallo) {
+      setError(String((fallo as Error).message))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  async function guardarCorreccion(item: Solicitud, formulario: HTMLFormElement) {
+    setOcupado('revision')
+    setError('')
+    setAviso('')
+    const datos = Object.fromEntries(new FormData(formulario))
+    try {
+      const respuesta = await fetch(`${base}/bandeja/${item.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(datos),
+      })
+      const resultado = await respuesta.json()
+      if (!respuesta.ok) throw new Error(resultado.mensaje ?? 'No se pudo guardar la corrección.')
+      setBandeja(valor => valor && {
+        ...valor, solicitudes: valor.solicitudes.map(fila => fila.id === item.id ? resultado : fila),
+      })
+      setCorreccionSinGuardar(null)
+      setAviso(resultado.motivo_revision
+        ? `Corrección guardada. Sigue pendiente: ${resultado.motivo_revision}`
+        : 'Corrección guardada. El cliente sigue en la bandeja y puede aplicarse al catálogo.')
+      setVersion(valor => valor + 1)
+    } catch (fallo) {
+      setError(String((fallo as Error).message))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  async function resolverConflicto(item: Solicitud, documentoExistente?: string) {
+    const mensaje = documentoExistente
+      ? '¿Confirmas que son personas distintas y que este es el documento correcto de la ficha existente?'
+      : '¿Confirmas que ambas fichas corresponden a la misma persona y que los datos propuestos son correctos?'
+    if (!window.confirm(mensaje)) return
+    setOcupado('revision')
+    setError('')
+    setAviso('')
+    try {
+      const respuesta = await fetch(`${base}/bandeja/${item.id}/resolver-conflicto`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          decision: documentoExistente ? 'personas_distintas' : 'mismo_cliente',
+          documento_existente: documentoExistente, revision: item.revision,
+        }),
+      })
+      const resultado = await respuesta.json()
+      if (!respuesta.ok) throw new Error(resultado.mensaje ?? 'No se pudo resolver el conflicto.')
+      setAviso(resultado.mensaje)
+      setDetalleAbierto(null)
+      setSeleccion([])
+      setVersion(valor => valor + 1)
+    } catch (fallo) {
+      setError(String((fallo as Error).message))
+      setVersion(valor => valor + 1)
     } finally {
       setOcupado(null)
     }
@@ -414,7 +556,8 @@ export function IntegrationsPage() {
   const seleccionables = (bandeja?.solicitudes ?? []).filter(item =>
     (item.estado === 'PENDIENTE' || item.estado === 'ERROR') && item.modo !== 'YA_REGISTRADO')
   const seleccionados = seleccionables.filter(item => seleccion.includes(item.id))
-  const altasSeleccionadas = seleccionados.filter(item => !item.modo || item.modo === 'NUEVO')
+  const altasSeleccionadas = seleccionados.filter(item =>
+    item.id !== correccionSinGuardar && (!item.modo || item.modo === 'NUEVO'))
   const todaLaPagina = seleccionables.length > 0 && seleccionados.length === seleccionables.length
   const faltanCategorias = altasSeleccionadas.some(item => item.tipo === 'proveedores' && !categorias[item.id]?.length)
 
@@ -480,9 +623,12 @@ export function IntegrationsPage() {
           const alta = !item.modo || item.modo === 'NUEVO'
           const etiqueta = item.modo === 'YA_REGISTRADO' ? 'Ya registrado'
             : item.modo === 'ACTUALIZAR' ? 'Cambios por revisar'
-              : item.modo === 'CLASIFICAR' ? 'Sin clasificar' : estados[item.estado]
+              : item.modo === 'CLASIFICAR' ? 'Sin clasificar'
+                : item.modo === 'REVISAR' ? 'Requiere corrección' : estados[item.estado]
           const requiereCategoria = item.tipo === 'proveedores' && !categorias[item.id]?.length
           const abierto = detalleAbierto === item.id
+          const sinGuardar = abierto && correccionSinGuardar === item.id
+          const actualizar = item.modo === 'ACTUALIZAR' || item.conflicto_nombre
           const recibido = new Date(item.recibido_en)
           return <Fragment key={item.id}>
             <tr data-selected={seleccion.includes(item.id)}>
@@ -504,12 +650,18 @@ export function IntegrationsPage() {
               <td><div className="integration-request-actions">
                 <button type="button" aria-expanded={abierto} aria-controls={abierto ? `solicitud-${item.id}` : undefined}
                   aria-label={`${abierto ? 'Cerrar detalle' : 'Ver detalle'} de ${nombre}`}
-                  onClick={() => setDetalleAbierto(abierto ? null : item.id)}>{abierto ? 'Cerrar' : requiereCategoria && editable ? 'Revisar' : 'Detalle'}</button>
+                  onClick={() => {
+                    setCorreccionSinGuardar(null)
+                    setDetalleAbierto(abierto ? null : item.id)
+                  }}>{abierto ? 'Cerrar' : requiereCategoria && editable ? 'Revisar' : 'Detalle'}</button>
                 {editable && <>
-                  {alta && <button className="integration-primary" type="button" disabled={ocupado !== null || requiereCategoria}
+                  {alta && <button className="integration-primary" type="button" disabled={ocupado !== null || requiereCategoria || sinGuardar}
                     onClick={() => void revisar([item], 'agregar')} aria-label={`Agregar a ${nombre}`}>Agregar</button>}
                   {item.modo === 'ACTUALIZAR' && !abierto && <button className="integration-primary" type="button"
-                    onClick={() => setDetalleAbierto(item.id)}>Revisar cambios</button>}
+                    onClick={() => {
+                      setCorreccionSinGuardar(null)
+                      setDetalleAbierto(item.id)
+                    }}>Revisar cambios</button>}
                   <button type="button" disabled={ocupado !== null} onClick={() => void revisar([item], 'descartar')}
                     aria-label={`Descartar a ${nombre}`}>Descartar</button>
                 </>}
@@ -518,7 +670,52 @@ export function IntegrationsPage() {
             {abierto && <tr className="integration-request-detail"><td colSpan={tipo === 'clientes' ? 8 : 7}>
               <div id={`solicitud-${item.id}`} className="integration-request-detail-body">
                 <h3>Detalle de {nombre}</h3>
-                {item.mensaje && <p>{item.mensaje}</p>}
+                {item.motivo_revision ? <p><strong>Motivo de revisión</strong> · {item.motivo_revision}</p>
+                  : item.mensaje && <p>{item.mensaje}</p>}
+                {item.cliente_actual && <dl className="integration-current-client" aria-label="Datos actuales del directorio">
+                  {Object.entries({ nombre: 'Nombre registrado', numero_documento: 'Documento', tipo_persona: 'Tipo de persona',
+                    email: 'Correo', telefono: 'Teléfono', direccion: 'Dirección' }).map(([campo, etiqueta]) => {
+                    const valor = item.cliente_actual?.[campo]
+                    return <div key={campo}>
+                      <dt>{etiqueta}</dt>
+                      <dd>{campo === 'numero_documento' && valor ? `${item.cliente_actual?.tipo_documento ?? ''} ${valor}`
+                        : campo === 'tipo_persona' && (valor === 'NATURAL' || valor === 'JURIDICA')
+                          ? tiposPersona[valor] : valor || '—'}</dd>
+                    </div>
+                  })}
+                </dl>}
+                {editable && item.tipo === 'clientes' && <form className="integration-correction"
+                  onChange={() => setCorreccionSinGuardar(item.id)} onSubmit={evento => {
+                  evento.preventDefault()
+                  if (sinGuardar) void guardarCorreccion(item, evento.currentTarget)
+                }}>
+                  <fieldset><legend>Corregir datos del cliente</legend>
+                    <div className="integration-correction-fields">
+                      <label>Nombre o razón social (obligatorio) <input name="nombre" required maxLength={200} defaultValue={String(item.datos.nombre ?? '')} /></label>
+                      <label>Tipo de documento (obligatorio) <select name="tipo_documento" required defaultValue={String(item.datos.tipo_documento ?? '')}>
+                        <option value="">Selecciona un documento</option>
+                        {['DNI', 'RUC', 'CE', 'PASAPORTE'].map(valor => <option key={valor}>{valor}</option>)}
+                      </select></label>
+                      <label>Número de documento (obligatorio) <input name="numero_documento" required maxLength={30} defaultValue={String(item.datos.numero_documento ?? '')} /></label>
+                      <label className="integration-person-field">Tipo de persona <select name="tipo_persona"
+                        aria-describedby={`persona-ayuda-${item.id}`} defaultValue={String(item.datos.tipo_persona ?? '')}>
+                        <option value="">Automático</option>
+                        <option value="NATURAL">{tiposPersona.NATURAL}</option>
+                        <option value="JURIDICA">{tiposPersona.JURIDICA}</option>
+                      </select>
+                        <small id={`persona-ayuda-${item.id}`}>DNI, CE y pasaporte se clasifican como persona natural. En RUC, 10 o 15 indica persona natural y 20, persona jurídica. Si el tipo no se puede deducir, selecciónalo manualmente.</small>
+                      </label>
+                    </div>
+                    <div className="integration-correction-fields">
+                      <label>Correo (opcional) <input name="email" type="email" maxLength={200} defaultValue={String(item.datos.email ?? '')} /></label>
+                      <label>Teléfono (opcional) <input name="telefono" type="tel" maxLength={40} defaultValue={String(item.datos.telefono ?? '')} /></label>
+                      <label>Dirección (opcional) <input name="direccion" maxLength={300} defaultValue={String(item.datos.direccion ?? '')} /></label>
+                    </div>
+                    {sinGuardar && <button className="integration-primary" type="submit" disabled={ocupado !== null}>Guardar corrección</button>}
+                    {!sinGuardar && actualizar && <button className="integration-primary" type="button" disabled={ocupado !== null}
+                      onClick={() => item.conflicto_nombre ? void resolverConflicto(item) : void revisar([item], 'actualizar')}>Actualizar datos</button>}
+                  </fieldset>
+                </form>}
                 {item.modo === 'CLASIFICAR' && <form className="integration-actions" onSubmit={evento => {
                   evento.preventDefault()
                   const personaElegida = new FormData(evento.currentTarget).get('tipo_persona')
@@ -531,17 +728,23 @@ export function IntegrationsPage() {
                   </select></label>
                   <button className="integration-primary" type="submit" disabled={ocupado !== null}>Agregar cliente</button>
                 </form>}
-                {item.modo === 'ACTUALIZAR' && <>
-                  <table className="integration-change-table" aria-label="Cambios en el cliente">
-                    <thead><tr><th scope="col">Campo</th><th scope="col">Actual</th><th scope="col">Propuesto</th></tr></thead>
-                    <tbody>{Object.entries(item.cambios ?? {}).map(([campo, cambio]) => <tr key={campo}>
-                      <th scope="row">{campo.replaceAll('_', ' ')}</th>
-                      <td>{cambio.anterior ?? 'Vacío'}</td><td>{cambio.nuevo ?? 'Vacío'}</td>
-                    </tr>)}</tbody>
-                  </table>
-                  <div><button className="integration-primary" type="button" disabled={ocupado !== null}
-                    onClick={() => void revisar([item], 'actualizar')}>Actualizar cliente</button></div>
-                </>}
+                {item.conflicto_nombre && !sinGuardar && <details>
+                  <summary>Son personas distintas</summary>
+                  <form className="integration-correction" onSubmit={evento => {
+                    evento.preventDefault()
+                    const documento = String(new FormData(evento.currentTarget).get('documento_existente') ?? '').trim()
+                    if (documento) void resolverConflicto(item, documento)
+                  }}>
+                    <fieldset><legend>Corregir el documento de la ficha registrada</legend>
+                      <div className="integration-correction-fields">
+                        <label>Número correcto del {String(item.datos.tipo_documento)} de la ficha existente
+                          <input name="documento_existente" required maxLength={30} />
+                        </label>
+                      </div>
+                      <button type="submit" disabled={ocupado !== null}>Corregir ficha existente e incorporar cliente</button>
+                    </fieldset>
+                  </form>
+                </details>}
                 {item.id_registro && <p>Registro incorporado <code>{item.id_registro}</code></p>}
                 {item.revisado_en && <p>Revisado por usuario {item.revisado_por} el {new Date(item.revisado_en).toLocaleString('es-PE')}</p>}
                 {editable && item.tipo === 'proveedores' && <fieldset><legend>Categorías para agregar al proveedor</legend>
@@ -556,17 +759,11 @@ export function IntegrationsPage() {
                       }} />{c.nombre}
                   </label>)}
                 </fieldset>}
-                <p><code>{item.id}</code></p>
-                {Boolean(item.datos.acadesys) && <p>Alumno en AcadeSys <code>{String((item.datos.acadesys as { idCliente: string }).idCliente)}</code></p>}
-                <dl>{Object.entries({ ...item.datos, ...comercial }).filter(([campo, valor]) =>
+                {(!editable || item.tipo !== 'clientes') && <dl>{Object.entries({ ...item.datos, ...comercial }).filter(([campo, valor]) =>
                   campo !== 'datos_comerciales' && typeof valor === 'string' && valor.trim()
                 ).map(([campo, valor]) => <div key={campo}>
                   <dt>{campo.replaceAll('_', ' ')}</dt><dd>{String(valor)}</dd>
-                </div>)}</dl>
-                <details><summary>Ver JSON</summary><pre>{JSON.stringify(item.datos, null, 2)}</pre></details>
-                {item.eventos.length > 0 && <ul aria-label="Historial de revisión">{item.eventos.map((evento, indice) =>
-                  <li key={indice}>{new Date(evento.fecha).toLocaleString('es-PE')} &middot; Usuario {evento.usuario} &middot; {estados[evento.estado]} &middot; {evento.mensaje}</li>
-                )}</ul>}
+                </div>)}</dl>}
               </div>
             </td></tr>}
           </Fragment>
@@ -603,6 +800,12 @@ export function IntegrationsPage() {
           <label>Si la API devuelve una lista sin identificar <select value={tipoConsulta} onChange={e => setTipoConsulta(e.target.value as Tipo | '')}>
             <option value="">Detectar automáticamente</option><option value="clientes">La lista contiene clientes</option><option value="proveedores">La lista contiene proveedores</option>
           </select></label>
+        </details>
+        <details>
+          <summary>Formato común para otras APIs</summary>
+          <p>Devuelve una lista bajo <code>clientes</code> o <code>proveedores</code>. Para aplicar clientes al directorio, envía nombre, tipo y número de documento. Correo, teléfono y dirección son opcionales.</p>
+          <pre>{JSON.stringify({ clientes: [{ nombre: 'Cliente de prueba', tipo_documento: 'DNI', numero_documento: '01234567' }] }, null, 2)}</pre>
+          <p>Si quedan páginas, devuelve <code>paginacion.hayMas</code> y <code>paginacion.siguienteCursor</code>. Barbarito enviará ese valor en el parámetro <code>cursor</code>.</p>
         </details>
         <div className="integration-query-actions"><button className="integration-primary" type="submit" disabled={ocupado !== null}>
           <Send size={16} aria-hidden="true" />{ocupado === 'consulta' ? 'Solicitando...' : 'Solicitar datos'}
@@ -703,16 +906,24 @@ export function IntegrationsPage() {
           <tr>
             <td><time dateTime={item.fecha}>{new Date(item.fecha).toLocaleString('es-PE')}</time></td>
             <td className="integration-request-source">{item.host || 'Sin dominio'}</td><td>{item.usuario}</td>
-            <td><span className="integration-query-status" data-status={item.estado}>{estadosConsulta[item.estado]}</span></td>
+            <td><span className="integration-query-status" data-status={item.estado}>
+              {item.puede_reanudar ? 'Pausada' : estadosConsulta[item.estado]}
+            </span></td>
             <td>{item.codigo > 0 ? item.codigo : '—'}</td>
             <td className="integration-query-result">
-              <p>Intentos de llamada {item.intentos}</p>
+              <p>Intentos del trabajo {item.intentos}</p>
+              {!!item.paginas_guardadas && <p>Páginas guardadas {item.paginas_guardadas}</p>}
               {item.reintentar_en && <p>Próximo intento {new Date(item.reintentar_en).toLocaleString('es-PE')}</p>}
               {item.mensaje && <p>{item.mensaje}</p>}
               {Object.entries(item.resumen ?? {}).map(([clave, dato]) => <p key={clave}>
-                <strong>{tipos[clave as Tipo]}</strong> &middot; {dato.recibidos} recibidos &middot; {dato.nuevos} nuevos
-                {dato.cambios !== undefined && <> &middot; {dato.cambios} con cambios</>}
-                {' '}&middot; {dato.repetidos} {dato.cambios === undefined ? 'repetidos (conteo anterior)' : 'ya registrados'}
+                <strong>{tipos[clave as Tipo]}</strong> &middot; {dato.recibidos} recibidos
+                {dato.aplicacion ? <> &middot; {dato.aplicacion.insertados} agregados &middot; {dato.aplicacion.actualizados} actualizados
+                  &middot; {dato.aplicacion.repetidos} ya registrados &middot; {dato.aplicacion.omitidos} omitidos al aplicar</>
+                  : dato.por_comparar !== undefined ? <> &middot; {dato.por_comparar} preparados para procesar</> : <>
+                  {' '}&middot; {dato.nuevos} nuevos
+                  {dato.cambios !== undefined && <> &middot; {dato.cambios} con cambios</>}
+                  {' '}&middot; {dato.repetidos} {dato.cambios === undefined ? 'repetidos (conteo anterior)' : 'ya registrados'}
+                </>}
                 {' '}&middot; {dato.invalidos} inválidos
                 {!!dato.duplicados_respuesta && <> &middot; {dato.duplicados_respuesta} duplicados en la misma respuesta</>}
               </p>)}
@@ -727,6 +938,11 @@ export function IntegrationsPage() {
               </details>}
             </td>
             <td><div className="integration-query-row-actions">
+              {seccion === 'bandeja' && item.resumen?.clientes?.aplicacion_error &&
+                <button type="button" disabled={ocupado !== null || Boolean(detalleAbierto && correccionSinGuardar === detalleAbierto)}
+                  onClick={() => void aplicarLote(item.id)}>
+                  Reintentar aplicación
+                </button>}
               {seccion === 'bandeja' && Boolean(item.registros.PENDIENTE || item.registros.ERROR) && <button
                 type="button" aria-expanded={consultaRevision === item.id}
                 aria-controls={consultaRevision === item.id ? `revision-${item.id}` : undefined}
@@ -735,11 +951,25 @@ export function IntegrationsPage() {
               </button>}
               {seccion === 'historial' && <button type="button" aria-expanded={consultaAbierta === item.id}
                 aria-controls={consultaAbierta === item.id ? `historial-${item.id}` : undefined}
-                onClick={() => setConsultaAbierta(consultaAbierta === item.id ? null : item.id)}>
+                onClick={() => {
+                  setPaginaDetalle(1)
+                  setConsultaAbierta(consultaAbierta === item.id ? null : item.id)
+                }}>
                 {consultaAbierta === item.id ? '▴ Cerrar detalle' : '▾ Ver detalle'}
               </button>}
               {item.tiene_siguiente && <button type="button" disabled={ocupado !== null}
                 onClick={() => void solicitar(item.id)}>Solicitar siguiente página</button>}
+              {item.puede_reanudar && <details>
+                <summary>Reanudar consulta</summary>
+                <form onSubmit={evento => {
+                  evento.preventDefault()
+                  const datos = new FormData(evento.currentTarget)
+                  void reanudarConsulta(item.id, String(datos.get('clave') ?? '').trim())
+                }}>
+                  <label>Nueva clave externa (opcional) <input name="clave" type="password" autoComplete="off" maxLength={2048} /></label>
+                  <button type="submit" disabled={ocupado !== null}>Continuar desde la última página</button>
+                </form>
+              </details>}
             </div></td>
           </tr>
           {seccion === 'bandeja' && consultaRevision === item.id && Boolean(item.registros.PENDIENTE || item.registros.ERROR) &&
@@ -750,10 +980,18 @@ export function IntegrationsPage() {
               {detalleHistorial?.id === item.id && detalleHistorial.error && <p role="alert">{detalleHistorial.error}</p>}
               {detalleHistorial?.id === item.id && detalleHistorial.datos && <>
                 <TablaHistorial key={item.id} registros={detalleHistorial.datos.registros} />
-                <details><summary>Ver JSON de los datos recibidos</summary>
-                  <p>Campos reconocidos por Barbarito y errores de validación.</p>
-                  <pre>{JSON.stringify(detalleHistorial.datos.respuesta, null, 2)}</pre>
-                </details>
+                {(paginaDetalle > 1 || detalleHistorial.datos.hay_mas) &&
+                  <nav aria-label="Paginación de registros">
+                    <button type="button" disabled={paginaDetalle === 1} onClick={() => {
+                      setDetalleHistorial(null)
+                      setPaginaDetalle(pagina => pagina - 1)
+                    }}>Anterior</button>
+                    <span>Página {paginaDetalle}</span>
+                    <button type="button" disabled={!detalleHistorial.datos.hay_mas} onClick={() => {
+                      setDetalleHistorial(null)
+                      setPaginaDetalle(pagina => pagina + 1)
+                    }}>Siguiente</button>
+                  </nav>}
               </>}
             </section>
           </td></tr>}
