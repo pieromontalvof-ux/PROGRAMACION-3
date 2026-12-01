@@ -9,38 +9,18 @@ from app.modules.clientes.documentos import inferir_persona
 from app.modules.clientes.service import validar
 
 
-# validar_cliente recibe los datos y una opción que exige resolver la clasificación de persona
-# cuando no se puede inferir automáticamente.
 def validar_cliente(datos, *, exige_clasificacion=False):
-    # Reutiliza validar del directorio. Obtiene valores normalizados y verifica nombre, tipo y
-    # número de documento según las reglas base.
     cliente = validar(datos)
-    # Comprueba que el registro tenga un número de documento informado.
     if not cliente['numero_documento']:
-        # Sin ese dato, la fila queda fuera del lote. El llamador conserva el motivo en la solicitud.
         raise BadRequest('Falta el tipo y número de documento.')
-    # Si la clasificación es exigida y el documento no permite inferirla, pasa a comprobar lo que
-    # envió el origen o corrigió el operador.
     if exige_clasificacion and not inferir_persona(cliente['tipo_documento'], cliente['numero_documento']):
-        # Exige que ese valor explícito sea NATURAL o JURIDICA.
         if datos.get('tipo_persona') not in ('NATURAL', 'JURIDICA'):
-            # Si falta una opción aceptada, la fila queda pendiente por clasificación.
             raise BadRequest('Indica el tipo de persona para este documento.')
-    # Si hay correo, revisa su forma con una expresión regular, un patrón que el texto debe cumplir.
     if cliente['email'] and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', cliente['email']):
-        # Si la forma es incorrecta, el mensaje indica corregir el correo o dejarlo vacío. El correo es
-        # opcional.
         raise BadRequest('Corrige el correo o déjalo vacío.')
-    # Si hay teléfono, acepta un + inicial opcional y permite dígitos, espacios, paréntesis, puntos
-    # y guiones.
     if cliente['telefono'] and (not re.fullmatch(r'\+?[0-9 ().-]+', cliente['telefono'])
-                                # Cuenta solo los dígitos del teléfono y acepta entre 6 y 15.
                                 or not 6 <= sum(c.isdigit() for c in cliente['telefono']) <= 15):
-        # Si alguna comprobación del teléfono falla, la fila queda pendiente y el usuario puede corregir
-        # el número o vaciarlo.
         raise BadRequest('Corrige el teléfono o déjalo vacío.')
-    # Devuelve el cliente normalizado. La dirección es opcional y se controla con las reglas base de
-    # texto y longitud.
     return cliente
 
 

@@ -624,15 +624,10 @@ def consultar_externa(usuario):
     return jsonify(id=trabajo.id, estado=trabajo.estado), 202
 
 
-# Prepara un enlace que continúa desde el cursor indicado.
 def url_con_cursor(url, cursor):
-    # Separa el enlace en sus partes, como el servidor, la ruta y las opciones.
     partes = urlsplit(url)
-    # Lee las opciones que ya venían en el enlace, incluso las que están vacías.
     parametros = [(nombre, valor) for nombre, valor in parse_qsl(partes.query, keep_blank_values=True)
-                  # Quita el cursor anterior para que el enlace tenga un solo cursor.
                   if nombre != 'cursor']
-    # Agrega el cursor nuevo y devuelve el enlace listo para consultar.
     return partes._replace(query=urlencode([*parametros, ('cursor', cursor)])).geturl()
 
 
@@ -666,334 +661,163 @@ def reanudar_consulta(_usuario, identidad):
     return jsonify(id=trabajo.id, estado=trabajo.estado), 202
 
 
-# Lee un trabajo de integración. por_pagina indica si esta ejecución debe leer solo una página.
 def ejecutar_consulta(trabajo, *, por_pagina=False):
-    # Si ya hay un cursor guardado, lo agrega al enlace para retomar desde ese punto.
     url = url_con_cursor(trabajo.url, trabajo.cursor) if por_pagina and trabajo.cursor else trabajo.url
-    # Lee si el trabajo pide clientes, proveedores o una respuesta con ambos.
     tipo = trabajo.tipo
-    # Separa el enlace para identificar el servidor, la ruta y las opciones.
     destino = urlsplit(url)
-    # Reconoce AcadeSys solo si coinciden su dominio configurado y una ruta de clientes conocida.
     es_acadesys = destino.hostname == current_app.config['ACADESYS_API_HOST'] and acadesys.corresponde(destino.path)
-    # Comprueba si el trabajo tiene una clave externa almacenada de forma cifrada.
     if trabajo.clave_cifrada:
-        # Intenta recuperar esa clave y comprobar que todavía se puede usar.
         try:
-            # Descifra la clave. El TTL es el tiempo máximo durante el cual se acepta la credencial guardada.
             secreto = cifrado_consultas().decrypt(trabajo.clave_cifrada.encode('ascii'), ttl=current_app.config['INTEGRACIONES_CREDENCIAL_TTL_SEGUNDOS']).decode('ascii')
-            # Separa el servidor y la clave. Se habían guardado juntos para asociar la clave a ese servidor.
             host, _, token = secreto.partition('\0')
-            # Comprueba que el servidor coincide con el enlace actual y que la clave tiene contenido.
             if host != external.url_https(url)[1] or not token:
-                # Considera inválida la credencial si la comprobación falla.
                 raise InvalidToken
-        # Captura una credencial inválida o que ya caducó.
         except InvalidToken:
-            # Informa que hace falta una clave nueva para volver a consultar o reanudar.
             raise BadRequest('La clave externa caducó o no es válida. Usa una clave nueva para reanudar o volver a consultar.') from None
-    # Entra aquí si el trabajo no tiene una clave externa guardada.
     else:
-        # AcadeSys puede usar la clave configurada en el servidor. Los demás orígenes quedan sin clave.
         token = current_app.config.get('ACADESYS_API_TOKEN', '') if es_acadesys else ''
-    # Comprueba que AcadeSys tenga una clave antes de consultar.
     if es_acadesys and not token:
-        # Avisa que falta configurar la clave de lectura. En ese caso no sale ninguna petición externa.
         raise ServiceUnavailable('Falta configurar la clave de lectura de AcadeSys en el servidor.')
-    # Recupera el resumen persistido del trabajo. Una consulta nueva puede tenerlo vacío.
     guardado = trabajo.resumen or {}
-    # Si se lee página por página, carga los cursores guardados para detectar repeticiones.
     vistos = set(guardado.get('_avance', {}).get('cursores', [])) if por_pagina else set()
-    # Añade el cursor con el que inicia esta petición, si el enlace trae uno.
     vistos.update(valor for nombre, valor in parse_qsl(destino.query) if nombre == 'cursor')
-    # Comprueba si el trabajo está configurado para seguir las páginas disponibles.
     todas = guardado.get('todas_paginas') is True
-    # Copia los conteos de clientes y proveedores ya guardados para seguir sumando desde ese avance.
     resumen = {tipo: dict(guardado[tipo]) for tipo in ('clientes', 'proveedores') if tipo in guardado} if por_pagina else {}
-    # Recupera los errores de filas anteriores si se está retomando un trabajo por páginas.
     errores = list(trabajo.errores or []) if por_pagina else []
-    # Inicia el contador de filas leídas durante esta ejecución.
     total = 0
-    # El worker procesa una página por ejecución. La lectura de varias páginas tiene un máximo
-    # configurable.
     for _ in range(1 if por_pagina else current_app.config['INTEGRACIONES_MAX_PAGINAS']):
-        # Este bucle permite volver a pedir la misma página cuando hace falta reducir su tamaño.
         while True:
-            # Intenta hacer la petición HTTP con el enlace y la clave preparados.
             try:
-                # Llama a consultar. Recibe el servidor, la ruta y el contenido JSON ya leído.
                 host, _ruta, respuesta = external.consultar(url, token)
-                # Sale del bucle de reintento cuando recibe una respuesta utilizable.
                 break
-            # Entra aquí si la respuesta individual superó el máximo de bytes permitido.
             except external.RespuestaDemasiadoGrande:
-                # Solo intenta reducir el tamaño para AcadeSys, porque conocemos su contrato de paginación.
                 reducida = acadesys.reducir_pagina(url) if es_acadesys else None
-                # Comprueba si el enlace se pudo ajustar. Por ejemplo, ya no se puede reducir cuando el límite es
-                # 1.
                 if reducida is None:
-                    # Si no se puede ajustar, vuelve a lanzar el error. El worker registra el fallo del trabajo.
                     raise
-                # El cursor identifica la última fila recibida. Cambiar el límite conserva esa posición.
-                # Usa el enlace con menos registros y vuelve a pedir la página desde el mismo cursor.
                 url = reducida
-                # Aplica también el límite reducido al enlace base del trabajo para usarlo en las siguientes
-                # páginas.
                 trabajo.url = acadesys.reducir_pagina(trabajo.url)
-        # Comprueba si debe interpretar la respuesta con el formato de AcadeSys.
         if es_acadesys:
-            # Obtiene la lista de clientes y el cursor que envió AcadeSys para continuar.
             colecciones, cursor = acadesys.leer(respuesta)
-        # Entra aquí para interpretar una respuesta de una API genérica.
         else:
-            # Separa las listas de clientes o proveedores según los campos que llegaron.
             colecciones = external.separar(respuesta, tipo)
-            # Busca un cursor en una respuesta genérica solo cuando se pidió seguir las páginas.
             cursor = external.cursor_siguiente(respuesta) if todas else None
-        # Valida y prepara las filas de la página. También actualiza los conteos y los errores.
         registrar_pagina(trabajo, host, colecciones, es_acadesys, resumen, errores, masiva=todas)
-        # Envía a PostgreSQL los cambios pendientes de la sesión. El worker confirma la transacción
-        # después.
         db.session.flush()
-        # Suma las filas recibidas de todas las colecciones de esta página.
         total += sum(map(len, colecciones.values()))
-        # Comprueba si se pidió una sola página o si el origen ya no ofrece otra.
         if not todas or not cursor:
-            # Devuelve el resumen, los errores y el cursor, que puede venir vacío.
             return resumen, errores, cursor
-        # Detecta si el origen volvió a enviar un cursor que ya se había visto.
         if cursor in vistos:
-            # Detiene la lectura para evitar que el trabajo se quede dando vueltas por las mismas páginas.
             raise external.BadGateway('La API externa repitio un cursor de paginacion.')
-        # Comprueba si esta ejecución del worker está limitada a una página.
         if por_pagina:
-            # Devuelve la página preparada. El worker guarda sus filas y el cursor en la misma transacción.
             return resumen, errores, cursor
-        # En la lectura de varias páginas, comprueba el umbral de registros configurado para el trabajo.
         if total >= current_app.config['INTEGRACIONES_MAX_REGISTROS_TRABAJO']:
-            # Sale del bucle si ya alcanzó ese umbral.
             break
-        # Recuerda el cursor nuevo para poder detectar si el origen lo vuelve a enviar.
         vistos.add(cursor)
-        # Construye el enlace con el cursor para la próxima petición.
         url = url_con_cursor(url, cursor)
-    # Retain the cursor for a subsequent job when the configured work limit is reached.
-    # Devuelve lo recibido y el cursor pendiente cuando se alcanza un límite de trabajo.
     return resumen, errores, cursor
 
 
-# Recibe el trabajo, el host y las listas del origen. Modifica resumen y errores que ya le pasó
-# la función que lo invocó. El * hace obligatorio llamar al parámetro final por nombre, por
-# ejemplo masiva=True.
 def registrar_pagina(trabajo, host, colecciones, es_acadesys, resumen, errores, *, masiva):
-    # Recorta el host a 120 caracteres para ajustarlo a la columna origen de la solicitud.
     origen = host[:120]
-    # Recorre cada colección, por ejemplo clientes o proveedores. Aquí nombre es el nombre de la
-    # colección.
     for nombre, filas in colecciones.items():
-        # Recupera los conteos del grupo o los inicia en cero si es la primera página.
         conteo = resumen.setdefault(nombre, {'recibidos': 0, 'nuevos': 0, 'repetidos': 0,
-                                            # Inicializa también los contadores de cambios, filas inválidas y duplicados idénticos de la
-                                            # respuesta.
                                             'cambios': 0, 'invalidos': 0, 'duplicados_respuesta': 0})
-        # Calcula el número inicial de fila usando el total recibido antes de esta página. Así la
-        # numeración continúa de una página a la siguiente.
         inicio = conteo['recibidos'] + 1
-        # Suma al total todas las filas recibidas, incluso las que después se rechazarán.
         conteo['recibidos'] += len(filas)
-        # vistos guarda las representaciones de las filas aceptadas de esta colección en la página
-        # actual. El conjunto vuelve a crearse al procesar otra página.
         vistos = set()
-        # pendientes reúne los datos que luego se insertarán en bloque.
         pendientes = []
-        # Recorre las filas una por una y obtiene su posición y su contenido.
         for indice, fila in enumerate(filas, inicio):
-            # El try permite rechazar una fila problemática y seguir procesando las demás.
             try:
-                # Decide si debe usar el adaptador específico de AcadeSys.
                 if es_acadesys:
-                    # Extrae los datos adaptados, el ID externo y la versión del alumno.
                     cliente, identidad, version = acadesys.mapear(fila)
-                    # clientes.validar revisa el registro base. Comprueba el nombre, tipos y longitudes, y el
-                    # formato del documento si existe. En esta fase puede aceptar la ausencia de documento.
                     datos = clientes.validar(cliente)
-                    # Adjunta los datos de trazabilidad de AcadeSys dentro de la solicitud.
                     datos['acadesys'] = {'idCliente': identidad, 'version': version}
-                    # Comprueba si el tipo de persona se deduce del documento que llegó.
                     if not inferir_persona(datos['tipo_documento'], datos['numero_documento']):
-                        # Si no se deduce, quita el valor de tipo de persona por defecto. La fila queda sin
-                        # clasificación automática.
                         datos.pop('tipo_persona', None)
-                # Abre la ruta para APIs distintas de AcadeSys.
                 else:
-                    # datos_visibles conserva únicamente los campos reconocidos para la colección y comprueba la
-                    # forma de los datos.
                     datos = datos_visibles(nombre, fila)
-                    # Si la fila genérica representa a un cliente, aplica las reglas del directorio de clientes.
                     if nombre == 'clientes':
-                        # Normaliza y valida los datos base del cliente genérico.
                         datos = clientes.validar(datos)
-                # Comprueba que el resultado de la adaptación contenga algún campo reconocido.
                 if not datos:
-                    # Si queda vacío, registra un error de fila.
                     raise BadRequest('El registro no contiene campos reconocidos.')
-                # Convierte cada fila a texto JSON con los campos en el mismo orden para reconocer copias
-                # exactas.
                 huella = json.dumps(datos, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
-                # Comprueba si esa misma representación ya fue aceptada en la página.
                 if huella in vistos:
-                    # Si se repite, aumenta el contador de duplicados de respuesta.
                     conteo['duplicados_respuesta'] += 1
-                    # Omite ese duplicado y continúa con la siguiente fila.
                     continue
-                # Crea una solicitud con un UUID, un código pensado para distinguirla de las demás.
                 item = Solicitud(id=str(uuid4()), id_local=trabajo.id_local, origen=origen, tipo=nombre,
-                                 # La clave combina el identificador del trabajo con el número de fila. También se guarda la
-                                 # relación con la consulta que originó el registro.
                                  clave=f'consulta:{trabajo.id}:{indice}', datos=datos, consulta_id=trabajo.id)
-                # Comprueba si se está usando el procesamiento masivo.
                 if masiva:
-                    # En modo masivo deja la fila lista para compararla después, en el lote.
                     modo, id_registro = 'POR_COMPARAR', None
-                # En modo no masivo, toma la ruta de comparación individual de clientes.
                 elif nombre == 'clientes':
-                    # candidato_cliente evalúa si el cliente es nuevo, si hay datos que cambiar o si ya está
-                    # registrado. Los guiones bajos descartan dos valores que la función que lo invocó no necesita
-                    # aquí.
                     modo, id_registro, _, _ = candidato_cliente(item)
-                # Abre el caso restante, correspondiente a proveedores.
                 else:
-                    # Extrae el RUC de datos_comerciales. Usa un diccionario vacío si esa sección no existe.
                     ruc = (datos.get('datos_comerciales') or {}).get('ruc')
-                    # Con un RUC ya registrado marca el proveedor como repetido. En los demás casos lo considera
-                    # nuevo para revisión.
                     modo = 'YA_REGISTRADO' if ruc and catalogo.ruc_proveedor_repetido(ruc) else 'NUEVO'
-                    # Deja el enlace a un registro destino vacío en esa ruta de proveedores.
                     id_registro = None
-            # Captura datos incorrectos o conflictos detectados durante esta preparación.
             except (BadRequest, Conflict) as error:
-                # Aumenta el contador de filas inválidas.
                 conteo['invalidos'] += 1
-                # Guarda el detalle de hasta 200 errores. El contador sigue sumando todos los errores.
                 if len(errores) < 200:
-                    # Anota la colección, el número de fila y la razón que comunicó la validación.
                     errores.append({'tipo': nombre, 'fila': indice, 'mensaje': error.description})
-                # Salta esa fila. El resto de la página continúa.
                 continue
-            # Añade la huella al conjunto después de que la fila superó la preparación.
             vistos.add(huella)
-            # Una fila encontrada como idéntica se marca YA_REGISTRADO. Las demás entran como PENDIENTE
-            # antes de resolver su destino.
             item.estado = 'YA_REGISTRADO' if modo == 'YA_REGISTRADO' else 'PENDIENTE'
-            # Comprueba si se trata del caso ya registrado.
             if modo == 'YA_REGISTRADO':
-                # Guarda el identificador del registro existente si esa ruta lo devolvió.
                 item.id_registro = id_registro
-                # Añade un mensaje que explica el resultado.
                 item.mensaje = 'Ya registrado en el catalogo.'
-            # Inicia una lista de eventos con el primer evento de la solicitud.
             item.eventos = [{
-                # Registra qué usuario inició la consulta y la fecha de recepción en UTC.
                 'usuario': trabajo.usuario, 'fecha': datetime.now(timezone.utc).isoformat(),
-                # Marca la acción como consultar y guarda el estado de la fila en ese momento.
                 'accion': 'consultar', 'estado': item.estado,
-                # Guarda el mensaje específico cuando existe y utiliza un mensaje de recepción en los demás
-                # casos.
                 'mensaje': item.mensaje or 'Recibido desde la API externa.',
-            # Cierra el objeto del evento y la lista.
             }]
-            # Comprueba si debe preparar una inserción por bloque.
             if masiva:
-                # Añade un diccionario a la lista que espera la escritura en bloque.
                 pendientes.append({
-                    # Incluye el identificador de solicitud, el local, el origen y el tipo.
                     'id': item.id, 'id_local': item.id_local, 'origen': item.origen, 'tipo': item.tipo,
-                    # Incluye la clave, los datos y la consulta a la cual pertenece la fila.
                     'clave': item.clave, 'datos': item.datos, 'consulta_id': item.consulta_id,
-                    # Incluye el estado y el primer evento de auditoría.
                     'estado': item.estado, 'eventos': item.eventos,
-                # Cierra la entrada preparada para inserción.
                 })
-            # Abre el caso no masivo.
             else:
-                # Añade el objeto a la sesión de SQLAlchemy para que se guarde en la transacción.
                 db.session.add(item)
-            # Empieza a traducir el modo de comparación a la clave de contador correspondiente.
             campo = {'NUEVO': 'nuevos', 'ACTUALIZAR': 'cambios', 'YA_REGISTRADO': 'repetidos',
-                     # En modo masivo, POR_COMPARAR se cuenta como por_comparar hasta que el lote produzca su
-                     # resultado.
                      'POR_COMPARAR': 'por_comparar'}[modo]
-            # Incrementa el contador elegido. Si no se había utilizado, comienza en cero.
             conteo[campo] = conteo.get(campo, 0) + 1
-        # Recorre la lista a saltos de 500 para limitar el tamaño de cada sentencia.
         for inicio_lote in range(0, len(pendientes), 500):
-            # Guarda hasta 500 solicitudes en una sola orden de inserción en la base.
             db.session.execute(insert(Solicitud.__table__).values(pendientes[inicio_lote:inicio_lote + 500]))
 
 
-# Define la función que intenta procesar la siguiente consulta de la cola.
 def procesar_consulta():
-    # Construye un SELECT de trabajos de integración y pide a SQLAlchemy el objeto de la primera
-    # fila devuelta.
     trabajo = db.session.scalar(select(ConsultaIntegracion).where(
-        # Admite trabajos recién puestos en cola o que esperan un reintento.
         ConsultaIntegracion.estado.in_(('EN_COLA', 'REINTENTO')),
-        # Solo toma trabajos cuyo momento programado ya llegó según el reloj de PostgreSQL.
         ConsultaIntegracion.ejecutar_en <= func.now(),
-    # Ordena por fecha programada y después por ID para desempatar. Limita la selección a un
-    # trabajo.
     ).order_by(ConsultaIntegracion.ejecutar_en, ConsultaIntegracion.id).limit(1)
-      # Bloquea la fila elegida y salta las ya tomadas por otro worker (proceso de fondo).
       .with_for_update(skip_locked=True))
-    # Comprueba si encontró un trabajo disponible.
     if trabajo is None:
-        # Si no encuentra ninguno, termina la transacción abierta por la consulta.
         db.session.rollback()
-        # Devuelve False para que el proceso que llama pueda esperar antes de volver a revisar la cola.
         return False
-    # El resumen interno distingue la lectura masiva y conserva el avance entre ejecuciones.
     masiva = (trabajo.resumen or {}).get('todas_paginas') is True
     avance = (trabajo.resumen or {}).get('_avance', {})
     if masiva and avance.get('listo_aplicar'):
         trabajo.resumen = {**(resumen_consulta_visible(trabajo) or {}), '_avance': {'paginas': avance['paginas']}}
         return finalizar_consulta(trabajo, masiva=True)
-    # Cuenta un intento de lectura. Los ajustes de tamaño de esa página ocurren dentro del intento.
     trabajo.intentos += 1
-    # Abre el bloque que gestiona los errores de la consulta externa y de la preparación.
     try:
-        # Si falla la página actual, el punto de guardado protege el trabajo de páginas anteriores.
         with db.session.begin_nested():
-            # Guarda los conteos, los errores por fila y el cursor, que indica desde dónde seguir leyendo.
             resumen, errores, cursor = ejecutar_consulta(trabajo, por_pagina=masiva)
-    # Captura las excepciones HTTP que el módulo expone para estos fallos.
     except HTTPException as error:
-        # Registra el código comunicado por la excepción.
         trabajo.codigo = error.code
-        # Guarda la descripción que podrá mostrarse en el historial.
         trabajo.mensaje = error.description
-        # Autoriza reintento si el fallo es temporal o un timeout y todavía no se alcanzó el máximo de
-        # intentos.
         fallos = avance.get('fallos', 0) + 1 if masiva else trabajo.intentos
         if masiva:
             trabajo.resumen = {**trabajo.resumen, '_avance': {**avance, 'fallos': fallos}}
         if isinstance(error, (external.FalloTemporal, external.GatewayTimeout)) and fallos < current_app.config['INTEGRACIONES_CONSULTA_INTENTOS']:
-            # Cambia el trabajo a REINTENTO.
             trabajo.estado = 'REINTENTO'
-            # Multiplica la espera inicial por los fallos consecutivos de la página.
             demora = current_app.config['INTEGRACIONES_REINTENTO_SEGUNDOS'] * fallos
-            # Calcula la próxima fecha programada en UTC.
             trabajo.ejecutar_en = datetime.now(timezone.utc) + timedelta(seconds=demora)
-        # Entra en el caso de fallo definitivo o de intentos agotados.
         else:
-            # Marca la consulta como FALLIDA.
             trabajo.estado = 'FALLIDA'
-            # Elimina su programación.
             trabajo.ejecutar_en = None
-            # Si existe un cursor confirmado, la consulta puede reanudarse desde ese punto.
             if not (masiva and trabajo.cursor):
                 trabajo.url = None
                 trabajo.clave_cifrada = None
-    # El else se ejecuta si la etapa de consulta y preparación terminó sin lanzar una excepción.
     else:
         trabajo.resumen, trabajo.errores, trabajo.cursor = resumen, errores, cursor
         if masiva:
@@ -1007,60 +831,33 @@ def procesar_consulta():
             }}
             trabajo.estado, trabajo.codigo, trabajo.mensaje = 'EN_COLA', 200, None
             trabajo.ejecutar_en = func.now()
-            # Confirma la página y su cursor antes de seguir o aplicar el lote.
             db.session.commit()
             return True
         return finalizar_consulta(trabajo, masiva=False)
-    # Confirma en la base los cambios que terminaron correctamente.
     db.session.commit()
-    # Devuelve True porque sí tomó un trabajo. El trabajo puede haber terminado, fallado o quedado
-    # programado para reintento.
     return True
 
 
-# Termina un trabajo cuya lectura ya está guardada y aplica sus clientes si corresponde.
 def finalizar_consulta(trabajo, *, masiva):
-    # La lectura ya terminó. El lote automático usa las páginas guardadas.
-    # Marca la consulta como respondida, guarda el código 200 y limpia un aviso anterior.
     trabajo.estado, trabajo.codigo, trabajo.mensaje = 'RESPONDIO', 200, None
-    # Quita la próxima hora de ejecución porque ya terminó la lectura.
     trabajo.ejecutar_en = None
-    # Aplica el lote automáticamente si la consulta es masiva y contiene clientes.
     if masiva and 'clientes' in trabajo.resumen:
-        # Prepara el manejo de fallos al aplicar el lote.
         try:
-            # Si falla el MERGE, este punto de guardado permite volver a intentar solo la aplicación.
-            # Abre un punto de guardado para poder revertir el MERGE si falla.
             with db.session.begin_nested():
-                # Valida los clientes guardados y llama a PostgreSQL para insertar o actualizar los elegibles.
                 aplicada = lotes.aplicar(trabajo.id, trabajo.id_local, trabajo.usuario)
-            # Prepara un resumen nuevo, conservando las demás colecciones del trabajo.
             trabajo.resumen = {**trabajo.resumen, 'clientes': {
-                # Añade cuántos clientes se agregaron, actualizaron, ya existían o se omitieron.
                 **trabajo.resumen['clientes'], 'aplicacion': aplicada,
-            # Cierra el resumen que se guardará para Historial.
             }}
-        # Captura los errores de base de datos producidos al aplicar el lote.
         except SQLAlchemyError as error:
-            # Anota en el log la clase del error para diagnóstico, sin imprimir los datos del cliente.
             current_app.logger.warning('Aplicación automática de integración fallida (%s).', type(error).__name__)
-            # Informa que la lectura terminó, pero falló la aplicación automática al directorio.
             trabajo.mensaje = 'La consulta se recibió. No se pudo aplicar el lote automáticamente.'
-            # Mantiene el resumen de lo que ya se había recibido.
             trabajo.resumen = {**trabajo.resumen, 'clientes': {
-                # Activa la señal que permite reintentar la aplicación desde la interfaz.
                 **trabajo.resumen['clientes'], 'aplicacion_error': True,
-            # Cierra el resumen con la señal de error.
             }}
-    # Comprueba si quedó una página pendiente para otro trabajo.
     if not trabajo.cursor:
-        # Si no quedó cursor, elimina el enlace que se había guardado para continuar.
         trabajo.url = None
-        # También elimina la clave externa guardada porque ya no se necesita.
         trabajo.clave_cifrada = None
-    # Confirma el resultado del trabajo en PostgreSQL.
     db.session.commit()
-    # Devuelve True para indicar que el worker procesó un trabajo.
     return True
 
 
