@@ -1,14 +1,16 @@
 """Store-scoped status and private document downloads; no upstream token exposed."""
 import hashlib
+from io import BytesIO
 from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 from sqlalchemy import Uuid, bindparam, cast, func, select
-from werkzeug.exceptions import BadRequest, Conflict, NotFound
+from werkzeug.exceptions import BadRequest, Conflict, NotFound, ServiceUnavailable
 from app.core.extensions import db
 from app.modules.clientes.routes import acceso
 from .service import enqueue_source
 from .repository import installed
 from .worker import storage_root
+from .storage import read_document
 
 fact_api_bp=Blueprint('fact_api',__name__)
 salon_fact_api_bp=Blueprint('salon_fact_api',__name__)
@@ -107,11 +109,17 @@ def download(local,identity):
         'id_archivo', 'id_documento', 'formato', 'ruta', 'sha256', 'bytes', 'creado_en'
     )),{'id':str(identity),'local':local}).mappings().first()
     if not row:raise NotFound('Archivo no encontrado en este local.')
-    path=(storage_root()/row['ruta']).resolve()
-    if not path.is_relative_to(storage_root()) or not path.is_file():raise NotFound('Archivo no disponible.')
-    if hashlib.sha256(path.read_bytes()).hexdigest()!=row['sha256']:
+    try:
+        data = read_document(row['ruta'], row['bytes'], storage_root())
+    except FileNotFoundError:
+        raise NotFound('Archivo no disponible.') from None
+    except OSError:
+        raise ServiceUnavailable('No se pudo acceder al almacenamiento del comprobante.') from None
+    if len(data) != row['bytes'] or hashlib.sha256(data).hexdigest()!=row['sha256']:
         raise Conflict('La integridad del archivo no coincide. Revisa el respaldo.')
-    response=send_file(path,mimetype='application/pdf',as_attachment=True,download_name=f"{row['id_documento']}_{row['formato']}.pdf")
+    extension = 'xml' if row['formato'] == 'XML' else 'pdf'
+    response=send_file(BytesIO(data),mimetype=f'application/{extension}',as_attachment=True,
+                       download_name=f"{row['id_documento']}_{row['formato']}.{extension}")
     response.headers['Cache-Control']='private, no-store'
     response.headers['X-Content-Type-Options']='nosniff'
     return response

@@ -109,14 +109,14 @@ export function FactApiPanel({origin,source,token,salon=false,showAvailability=f
   const visto=preview?.scope===scope ? archivos.find(file=>file.id===preview.id)
     : autoPreviewFormat&&!operation?.obsoleto&&operation?.estado==='COMPLETADO'
       ? archivos.find(file=>file.formato===autoPreviewFormat) : undefined
-  const formato=(value:string)=>value==='80mm'?'ticket de 80 mm':'PDF '+value
+  const formato=(value:string)=>value==='XML'?'XML':value==='80mm'?'ticket de 80 mm':'PDF '+value
   function cerrarVista(){
     dialogRef.current?.close?.()
     setPreview({scope,id:''})
     previewButton.current?.focus({preventScroll:true})
   }
   const acciones=(enModal=false)=><div className="fact-api-actions">
-    <div role="group" aria-label="Vista previa">{archivos.map(file=><button type="button" key={file.id}
+    <div role="group" aria-label="Vista previa">{archivos.filter(file=>file.formato!=='XML').map(file=><button type="button" key={file.id}
       aria-pressed={visto?.id===file.id} onClick={event=>{
         if(!enModal)previewButton.current=event.currentTarget
         setPreview({scope,id:file.id})

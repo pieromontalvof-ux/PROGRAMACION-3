@@ -61,13 +61,26 @@ CREATE TABLE IF NOT EXISTS fact_api_documento (
 CREATE TABLE IF NOT EXISTS fact_api_archivo (
  id_archivo uuid PRIMARY KEY,
  id_documento uuid NOT NULL REFERENCES fact_api_documento,
- formato text NOT NULL CHECK(formato IN ('A4','80mm')),
+ formato text NOT NULL CHECK(formato IN ('A4','80mm','XML')),
  ruta text NOT NULL UNIQUE,
  sha256 char(64) NOT NULL,
  bytes integer NOT NULL CHECK(bytes>0),
  creado_en timestamptz NOT NULL DEFAULT now(),
  UNIQUE(id_documento,formato)
 );
+DO $$
+BEGIN
+ IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.fact_api_archivo'::regclass
+      AND conname = 'fact_api_archivo_formato_check'
+      AND pg_get_constraintdef(oid) NOT LIKE '%XML%'
+ ) THEN
+    ALTER TABLE public.fact_api_archivo DROP CONSTRAINT fact_api_archivo_formato_check;
+    ALTER TABLE public.fact_api_archivo ADD CONSTRAINT fact_api_archivo_formato_check
+      CHECK (formato IN ('A4','80mm','XML'));
+ END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS fact_api_circuito (
  id integer PRIMARY KEY CHECK(id=1),
  fallos integer NOT NULL DEFAULT 0,

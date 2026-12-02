@@ -1,4 +1,5 @@
 blinker==1.9.0
+boto3==1.40.76
 click==8.5.0
 cryptography==48.0.1
 Flask==3.1.3

@@ -8,17 +8,14 @@ import random
 import re
 from time import perf_counter
 from uuid import UUID, uuid4
-from flask import current_app
+from xml.etree import ElementTree as XML
 from app.core.extensions import db
 from . import repository as repo
 from .policy import outcome, next_retry
 from .transport import call, ApiError
+from .storage import storage_root, upload_document
 
 log = logging.getLogger(__name__)
-
-
-def storage_root():
-    return Path(os.getenv('FACT_API_DOCUMENTS_DIR') or Path(current_app.instance_path)/'fact_api_documents').resolve()
 
 
 def carpeta_documentos(fecha, local, categoria, nombre_local=None):
@@ -36,6 +33,26 @@ def fecha_local(moment=None):
 
 
 def persist_pdf(job, format, data, numero=None):
+    return persist_document(job, format, data, numero, 'pdf', 'application/pdf')
+
+
+def persist_demo_xml(job, numero):
+    payload = job['payload']
+    root = XML.Element('comprobante', ambiente='DEMO', validez_tributaria='false', numero=numero)
+    for field in ('fecha', 'tipo', 'moneda', 'subtotal', 'igv', 'total'):
+        if field in payload:
+            XML.SubElement(root, field).text = str(payload[field])
+    lineas = XML.SubElement(root, 'lineas')
+    for item in payload.get('lineas', []):
+        linea = XML.SubElement(lineas, 'linea')
+        for field in ('descripcion', 'unidad', 'cantidad', 'subtotal', 'igv', 'total'):
+            if field in item:
+                XML.SubElement(linea, field).text = str(item[field])
+    data = XML.tostring(root, encoding='utf-8', xml_declaration=True)
+    return persist_document(job, 'XML', data, numero, 'xml', 'application/xml')
+
+
+def persist_document(job, format, data, numero, extension, content_type):
     payload = job.get('payload') or {}
     fecha = date.fromisoformat(payload['fecha']) if payload.get('fecha') else fecha_local(job.get('creado_en'))
     if job['origen'] == 'COMPRA':
@@ -49,13 +66,18 @@ def persist_pdf(job, format, data, numero=None):
 
     nombre = f'{numero}_{format}' if isinstance(numero, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', numero) else format
     relative = (carpeta_documentos(fecha, job['id_local'], categoria, job.get('nombre_local'))
-                / str(job['id_operacion']) / str(job['lease_token']) / f'{nombre}.pdf')
-    path = storage_root()/relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.'+str(uuid4())+'.tmp')
-    temporary.write_bytes(data)
-    temporary.replace(path)
-    return {'format':format,'path':relative.as_posix(),'hash':hashlib.sha256(data).hexdigest(),'size':len(data)}
+                / str(job['id_operacion']) / str(job['lease_token']) / f'{nombre}.{extension}')
+    reference = relative.as_posix()
+    bucket = os.getenv('FACT_API_S3_BUCKET', '').strip()
+    if bucket:
+        reference = upload_document(bucket, reference, data, content_type)
+    else:
+        path = storage_root()/relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix('.'+str(uuid4())+'.tmp')
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    return {'format':format,'path':reference,'hash':hashlib.sha256(data).hexdigest(),'size':len(data)}
 
 
 def process_one():
@@ -74,6 +96,7 @@ def process_one():
             raise ApiError(502)
         files = [persist_pdf(job, format, call('documents/'+identity+'/pdf?format='+format,
                                              operation=identity, binary=True), numero=result['numero']) for format in ('A4','80mm')]
+        files.append(persist_demo_xml(job, result['numero']))
         saved=repo.finish(job,'COMPLETADO',200,(perf_counter()-started)*1000,document=result,files=files)
         log.info('fact_api operation=%s state=%s attempts=%s',identity,'COMPLETADO' if saved else 'TURNO_VENCIDO',job['intentos'])
     except ApiError as error:

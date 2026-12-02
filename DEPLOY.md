@@ -70,6 +70,26 @@ Los originales de Laravel quedan en `/data/fact_api/laravel_storage/app/private/
 y las copias operativas en `/data/fact_api_documents/`. Los PDF locales anteriores
 no se transfieren mediante GitHub. El volumen conserva los generados online.
 
+Para guardar los comprobantes nuevos en un bucket privado de Supabase Storage,
+configura estas variables en el servicio **MULTIAGENTE** de Railway
+
+| Variable | Valor |
+| --- | --- |
+| `FACT_API_S3_BUCKET` | `barbarito-comprobantes` |
+| `FACT_API_S3_ENDPOINT` | Endpoint que muestra **Storage → S3** |
+| `FACT_API_S3_REGION` | Región que muestra **Storage → S3** |
+| `FACT_API_S3_ACCESS_KEY_ID` | Access Key ID de Storage S3 |
+| `FACT_API_S3_SECRET_ACCESS_KEY` | Secret Access Key de Storage S3 |
+
+Sin el bucket configurado, las emisiones se guardan en disco. Los archivos
+previos se leen desde la ruta que ya tienen registrada en PostgreSQL. Conserva el
+volumen montado para seguir descargándolos. Supabase organiza los archivos
+nuevos con las rutas que crea el worker,
+`año/mes/día/sede/tipo/operación/intento/archivo`. Cada emisión guarda PDF A4,
+PDF de 80 mm y un XML interno de demostración sin firma ni validez tributaria.
+Verifica la integración generando una venta de prueba, localizando los tres
+archivos en el bucket y descargándolos desde el Diario de ventas.
+
 PHP-FPM utiliza como máximo dos procesos y el supervisor empieza con un trabajador,
 ampliable automáticamente hasta el máximo configurado. Ante un redespliegue, el
 supervisor nuevo espera el relevo del anterior sin detener el servidor web. El
