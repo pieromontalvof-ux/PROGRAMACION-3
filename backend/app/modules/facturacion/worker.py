@@ -64,9 +64,14 @@ def persist_document(job, format, data, numero, extension, content_type):
     else:
         categoria = 'boletas'
 
-    nombre = f'{numero}_{format}' if isinstance(numero, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', numero) else format
-    relative = (carpeta_documentos(fecha, job['id_local'], categoria, job.get('nombre_local'))
-                / str(job['id_operacion']) / str(job['lease_token']) / f'{nombre}.{extension}')
+    directorio = carpeta_documentos(fecha, job['id_local'], categoria, job.get('nombre_local'))
+    numero_seguro = isinstance(numero, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', numero)
+    if job['origen'] == 'VENTA' and numero_seguro and not PureWindowsPath(numero).is_reserved():
+        nombre = 'comprobante-demo' if format == 'XML' else format
+        relative = directorio / numero / f'{nombre}.{extension}'
+    else:
+        nombre = f'{numero}_{format}' if numero_seguro else format
+        relative = directorio / str(job['id_operacion']) / str(job['lease_token']) / f'{nombre}.{extension}'
     reference = relative.as_posix()
     bucket = os.getenv('FACT_API_S3_BUCKET', '').strip()
     if bucket:
@@ -94,10 +99,18 @@ def process_one():
         if (str(UUID(result['id']))!=identity or result.get('estado')!='DEMO_GENERADO'
                 or result.get('payload_hash')!=job['payload_hash'] or not isinstance(result.get('numero'),str)):
             raise ApiError(502)
-        files = [persist_pdf(job, format, call('documents/'+identity+'/pdf?format='+format,
-                                             operation=identity, binary=True), numero=result['numero']) for format in ('A4','80mm')]
-        files.append(persist_demo_xml(job, result['numero']))
-        saved=repo.finish(job,'COMPLETADO',200,(perf_counter()-started)*1000,document=result,files=files)
+        pdfs = {
+            formato: call(f'documents/{identity}/pdf?format={formato}', operation=identity, binary=True)
+            for formato in ('A4', '80mm')
+        }
+
+        def publicar_archivos():
+            archivos = [persist_pdf(job, formato, data, result['numero']) for formato, data in pdfs.items()]
+            archivos.append(persist_demo_xml(job, result['numero']))
+            return archivos
+
+        saved=repo.finish(job,'COMPLETADO',200,(perf_counter()-started)*1000,
+                          document=result,publish_files=publicar_archivos)
         log.info('fact_api operation=%s state=%s attempts=%s',identity,'COMPLETADO' if saved else 'TURNO_VENCIDO',job['intentos'])
     except ApiError as error:
         state = outcome(error.status)
@@ -108,6 +121,7 @@ def process_one():
                     error=f'HTTP {error.status}; revisar operación {identity}',delay=delay)
         log.warning('fact_api operation=%s state=%s http=%s',identity,state,error.status)
     except (ValueError, KeyError, TypeError, OSError):
+        db.session.rollback()
         repo.finish(job,'REVISION',502,(perf_counter()-started)*1000,
                     error='Respuesta o almacenamiento no válido; conciliar con el mismo identificador')
     return True

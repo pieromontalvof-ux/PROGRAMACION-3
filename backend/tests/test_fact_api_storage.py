@@ -16,6 +16,16 @@ class FactApiStorageTest(unittest.TestCase):
         'payload': {'fecha': '2026-12-02', 'tipo': '01', 'total': '125.00'},
     }
 
+    def test_worker_that_lost_its_lease_does_not_publish(self):
+        from app.modules.facturacion import repository
+        publish = Mock()
+        with patch.object(repository.db, 'session') as session:
+            session.execute.return_value.scalar.return_value = None
+            saved = repository.finish({**self.job, 'intentos': 1}, 'COMPLETADO', 200, 1,
+                                      document={'numero': 'F003-001'}, publish_files=publish)
+        self.assertFalse(saved)
+        publish.assert_not_called()
+
     def test_pdf_and_demo_xml_share_a_dated_private_directory(self):
         client = Mock()
         with patch.dict(os.environ, {
@@ -27,6 +37,8 @@ class FactApiStorageTest(unittest.TestCase):
             xml = worker.persist_demo_xml(self.job, 'F003-001')
         self.assertEqual(Path(pdf['path']).parent, Path(xml['path']).parent)
         self.assertIn('/2026/12/02/Sheraton/facturas/', pdf['path'])
+        self.assertTrue(pdf['path'].endswith('/F003-001/A4.pdf'))
+        self.assertTrue(xml['path'].endswith('/F003-001/comprobante-demo.xml'))
         self.assertEqual(xml['format'], 'XML')
         body = client.put_object.call_args.kwargs['Body']
         self.assertEqual(ElementTree.fromstring(body).attrib['ambiente'], 'DEMO')

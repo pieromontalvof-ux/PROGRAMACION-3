@@ -54,7 +54,7 @@ def claim():
     return dict(row) if row else None
 
 
-def finish(job, state, status, duration, error=None, delay=0, document=None, files=()):
+def finish(job, state, status, duration, error=None, delay=0, document=None, files=(), publish_files=None):
     params = {'id':str(job['id_operacion']),'lease':str(job['lease_token']), 'state':state,
               'status':status,'duration':duration,'error':error,'delay':delay,'number':job['intentos']}
     owned = db.session.execute(select(func.public.facturacion_bloquear_procesada(cast(bindparam('id'), Uuid), cast(bindparam('lease'), Uuid))),params).scalar()
@@ -62,6 +62,8 @@ def finish(job, state, status, duration, error=None, delay=0, document=None, fil
         db.session.rollback()
         return False
     if document:
+        if publish_files is not None:
+            files = publish_files()
         doc_id = str(job['id_operacion'])
         db.session.execute(select(func.public.facturacion_guardar_documento(cast(bindparam('id'), Uuid), bindparam('local'), cast(bindparam('external'), Uuid), bindparam('numero'), cast(bindparam('subtotal'), Numeric), cast(bindparam('igv'), Numeric), cast(bindparam('total'), Numeric))),
             {**params,'local':job['id_local'],'external':document['id'], 'numero':document['numero'],

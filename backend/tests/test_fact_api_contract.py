@@ -1,4 +1,5 @@
 import unittest
+import os
 from decimal import Decimal
 
 
@@ -97,7 +98,9 @@ class FactApiContractTests(unittest.TestCase):
         from pathlib import Path
 
         job = {'id_local': 5, 'nombre_local': 'Santa Anita', 'origen': 'VENTA', 'id_operacion': 'operation', 'lease_token': 'lease'}
-        with TemporaryDirectory() as folder, patch('app.modules.facturacion.worker.storage_root', return_value=Path(folder)):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {'FACT_API_S3_BUCKET': ''}), patch(
+            'app.modules.facturacion.worker.storage_root', return_value=Path(folder)
+        ):
             for fecha, origen, tipo, documento, categoria in (
                 ('2026-11-30', 'VENTA', '01', '20123456789', 'facturas'),
                 ('2026-12-01', 'VENTA', '03', '', 'boletas'),
@@ -109,7 +112,10 @@ class FactApiContractTests(unittest.TestCase):
                     archivo = persist_pdf({**job, 'origen': origen, 'payload': payload}, 'A4', b'%PDF-test', 'F005-123')
                     ruta = Path(archivo['path'])
                     self.assertEqual(ruta.parts[:5], (*fecha.split('-'), 'Santa Anita', categoria))
-                    self.assertEqual(ruta.name, 'F005-123_A4.pdf')
+                    if origen == 'VENTA':
+                        self.assertEqual(ruta.parts[5:], ('F005-123', 'A4.pdf'))
+                    else:
+                        self.assertEqual(ruta.name, 'F005-123_A4.pdf')
                     self.assertEqual((Path(folder) / ruta).read_bytes(), b'%PDF-test')
 
     def test_late_worker_cannot_overwrite_another_leases_pdf(self):
@@ -117,7 +123,9 @@ class FactApiContractTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
         from pathlib import Path
-        with TemporaryDirectory() as folder, patch('app.modules.facturacion.worker.storage_root',return_value=Path(folder)):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {'FACT_API_S3_BUCKET': ''}), patch(
+            'app.modules.facturacion.worker.storage_root', return_value=Path(folder)
+        ):
             job={'id_local':1,'origen':'VENTA','id_operacion':'operation','lease_token':'first'}
             first=persist_pdf(job,'A4',b'%PDF-first')
             second=persist_pdf({**job,'lease_token':'second'},'A4',b'%PDF-second')

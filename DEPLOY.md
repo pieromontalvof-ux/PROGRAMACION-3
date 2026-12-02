@@ -85,7 +85,9 @@ Sin el bucket configurado, las emisiones se guardan en disco. Los archivos
 previos se leen desde la ruta que ya tienen registrada en PostgreSQL. Conserva el
 volumen montado para seguir descargándolos. Supabase organiza los archivos
 nuevos con las rutas que crea el worker,
-`año/mes/día/sede/tipo/operación/intento/archivo`. Cada emisión guarda PDF A4,
+`año/mes/día/sede/tipo/número-de-comprobante/archivo` para ventas. Las compras
+conservan sus identificadores internos porque pueden repetir numeración entre
+proveedores. Cada emisión guarda PDF A4,
 PDF de 80 mm y un XML interno de demostración sin firma ni validez tributaria.
 Verifica la integración generando una venta de prueba, localizando los tres
 archivos en el bucket y descargándolos desde el Diario de ventas.
