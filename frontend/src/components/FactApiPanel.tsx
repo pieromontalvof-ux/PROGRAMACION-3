@@ -7,9 +7,19 @@ import './FactApiPanel.css'
 type Operation={id_operacion:string;version:number;estado:string;intentos:number;obsoleto?:boolean;ultimo_error?:string;numero?:string;archivos:{id:string;formato:string}[]}
 type Status={disponible:boolean;modo?:string;operaciones:Operation[];originales?:{id_adjunto:string;formato:string}[]}
 const names:Record<string,string>={PENDIENTE:'En cola',PROCESANDO:'Generando documento',REINTENTO:'Esperando reintento',COMPLETADO:'PDF disponible',RECHAZADO:'Datos rechazados',BLOQUEADO:'Requiere configuración',REVISION:'Requiere revisión'}
+const pendingStates = new Set(['PENDIENTE', 'PROCESANDO', 'REINTENTO'])
+const progressByState: Record<string, number> = { PENDIENTE: 40, PROCESANDO: 75, REINTENTO: 75 }
 
-export function FactApiPanel({origin,source,token,salon=false,showAvailability=false,previewTarget,previewModal=false,autoPreviewFormat}:{
+export function FactApiProgress({label, value, className = ''}:{label:string;value:number;className?:string}) {
+  return <div className={`fact-api-progress-row ${className}`}>
+    <progress className="fact-api-progress" aria-label={label} max={100} value={value}/>
+    <span aria-hidden="true">{value} %</span>
+  </div>
+}
+
+export function FactApiPanel({origin,source,token,salon=false,showAvailability=false,showProgress=false,previewTarget,previewModal=false,autoPreviewFormat}:{
   origin:'VENTA'|'COMPRA';source:number;token?:string;salon?:boolean;showAvailability?:boolean
+  showProgress?: boolean
   previewTarget?: HTMLDivElement | null
   previewModal?: boolean
   autoPreviewFormat?: 'A4' | '80mm'
@@ -46,7 +56,7 @@ export function FactApiPanel({origin,source,token,salon=false,showAvailability=f
         setStatus(data)
         setLoadedScope(`${auth}:${base}:${origin}:${source}`)
         setFailedScope('')
-        if(data.operaciones?.some(o=>['PENDIENTE','PROCESANDO','REINTENTO'].includes(o.estado)))timer=setTimeout(()=>void load(),4000)
+        if(data.operaciones?.some(o=>pendingStates.has(o.estado)))timer=setTimeout(()=>void load(),4000)
       }catch{
         if(!controller.signal.aborted)setFailedScope(`${auth}:${base}:${origin}:${source}`)
       }
@@ -101,11 +111,13 @@ export function FactApiPanel({origin,source,token,salon=false,showAvailability=f
       {failedScope===scope?<><p role="status">El cobro está registrado. No se pudo consultar el comprobante.</p>
         <button type="button" onClick={()=>setRevision(v=>v+1)}>Volver a consultar</button></>
       :loadedScope===scope?<p role="status">La generación de comprobantes de prueba no está disponible en este local.</p>
-      :<p role="status">Consultando el comprobante…</p>}
+      :<><p role="status">Consultando el comprobante…</p>
+        {showProgress&&<FactApiProgress label="Consultando el comprobante" value={25}/>}</>}
     </section>
   }
   const operation=status.operaciones[0]
   const archivos=operation?.archivos ?? []
+  const progress = operation?.estado === 'COMPLETADO' && archivos.length ? 100 : progressByState[operation?.estado ?? '']
   const visto=preview?.scope===scope ? archivos.find(file=>file.id===preview.id)
     : autoPreviewFormat&&!operation?.obsoleto&&operation?.estado==='COMPLETADO'
       ? archivos.find(file=>file.formato===autoPreviewFormat) : undefined
@@ -136,6 +148,8 @@ export function FactApiPanel({origin,source,token,salon=false,showAvailability=f
     <div className="fact-api-heading"><strong>{origin==='VENTA'?'Comprobante':'Factura recibida'}</strong>
       <span>{origin==='VENTA'?'Sin validez tributaria':'Original del proveedor y representación interna'}</span></div>
     {operation?<><p role="status">{operation.obsoleto?'Documento histórico de una fuente modificada o anulada':names[operation.estado]??operation.estado}{operation.numero?` · ${operation.numero}`:''}</p>
+      {showProgress&&!operation.obsoleto&&progress!==undefined&&
+        <FactApiProgress label={names[operation.estado]} value={progress}/>}
       {operation.ultimo_error&&<p>{operation.ultimo_error}</p>}
       {!!archivos.length&&<>
         {acciones()}

@@ -127,6 +127,7 @@ describe('customer directory in salon payment',()=>{
       fireEvent.click(await screen.findByRole('button',{name:'Volver a consultar'}))
       expect(await screen.findByRole('button',{name:'Descargar PDF A4'})).toBeTruthy()
       expect(screen.getByRole('button',{name:'Descargar ticket de 80 mm'})).toBeTruthy()
+      expect((screen.getByRole('progressbar',{name:'PDF disponible'}) as HTMLProgressElement).value).toBe(100)
       expect(screen.queryByRole('img',{name:/Comprobante interno/})).toBeNull()
     } finally {
       sessionStorage.removeItem('salon_token')
@@ -134,5 +135,54 @@ describe('customer directory in salon payment',()=>{
     }
     expect(screen.queryByRole('button',{name:'Emitir comprobante fiscal'})).toBeNull()
     expect(api.mock.calls.some(([path])=>path.includes('/enviar'))).toBe(false)
+  })
+  it('shows progress during payment and while the receipt is queued', async()=>{
+    let finishPayment!: (value: typeof receipt)=>void
+    const pendingPayment = new Promise<typeof receipt>(resolve=>{ finishPayment=resolve })
+    api.mockImplementation(async(path)=>{
+      if(path==='mesas/7/cuenta')return account
+      if(path==='clientes/configuracion')return {directorio_disponible:false}
+      if(path==='mesas/7/emitir')return pendingPayment
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    sessionStorage.setItem('salon_token','sesion-de-prueba')
+    const fetchStatus = vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(Response.json({
+      disponible:true,operaciones:[{id_operacion:'op-81',estado:'PENDIENTE',intentos:0,archivos:[]}],
+    }))
+    try {
+      open()
+      fireEvent.click(await screen.findByRole('button',{name:'Efectivo'}))
+      const confirm=screen.getByRole('button',{name:'Confirmar cobro'}) as HTMLButtonElement
+      fireEvent.click(confirm)
+      expect((screen.getByRole('progressbar',{name:'Registrando el cobro'}) as HTMLProgressElement).value).toBe(10)
+      expect(confirm.disabled).toBe(true)
+      finishPayment(receipt)
+      expect((await screen.findByRole('progressbar',{name:'En cola'}) as HTMLProgressElement).value).toBe(40)
+      expect(screen.queryByRole('progressbar',{name:'Registrando el cobro'})).toBeNull()
+      expect(api.mock.calls.filter(([path])=>path==='mesas/7/emitir')).toHaveLength(1)
+    } finally {
+      sessionStorage.removeItem('salon_token')
+      fetchStatus.mockRestore()
+    }
+  })
+  it('checks the RUC as it is typed before enabling the external lookup', async()=>{
+    api.mockImplementation(async(path)=>{
+      if(path==='mesas/7/cuenta')return account
+      if(path==='clientes/configuracion')return {consulta_identidad_externa:true}
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button',{name:'Factura'}))
+    const field=screen.getByLabelText('RUC')
+    const lookup=screen.getByRole('button',{name:'Consultar DNI/RUC'}) as HTMLButtonElement
+    fireEvent.change(field,{target:{value:'2060288962'}})
+    expect(lookup.disabled).toBe(true)
+    fireEvent.change(field,{target:{value:'20602889621'}})
+    expect(screen.getByText('RUC inconsistente. Revisa los dígitos, incluido el último.')).toBeTruthy()
+    expect(lookup.disabled).toBe(true)
+    fireEvent.change(field,{target:{value:'20602889620'}})
+    expect(screen.getByText('RUC consistente. Puedes consultar sus datos.')).toBeTruthy()
+    await waitFor(()=>expect(lookup.disabled).toBe(false))
+    expect(api.mock.calls.some(([path])=>path==='clientes/consultar-documento')).toBe(false)
   })
 })

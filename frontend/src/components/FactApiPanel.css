@@ -7,6 +7,21 @@
   gap: 4px 16px;
 }
 .fact-api-heading span { font-size: .8rem; color: var(--ui-muted, #486257); }
+.fact-api-progress-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: .85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.fact-api-progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  accent-color: var(--ui-primary, #07563d);
+}
 .fact-api-actions { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .fact-api-actions > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .fact-api-actions button { margin: 0; }

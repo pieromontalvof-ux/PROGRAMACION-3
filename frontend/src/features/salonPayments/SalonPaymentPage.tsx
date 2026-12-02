@@ -5,8 +5,8 @@ import {salonApi} from '../../services/salonService'
 import { useAuth } from '../../context/authState'
 import {documentNames, money, resumenReposiciones, type Receipt, type ReceiptLine} from './receipt'
 import './SalonPaymentPage.css'
-import {documentosCliente, personaDelDocumento, type TipoDocumentoCliente} from './documentosCliente'
-import {FactApiPanel} from '../../components/FactApiPanel'
+import {documentosCliente, personaDelDocumento, rucConsistente, type TipoDocumentoCliente} from './documentosCliente'
+import {FactApiPanel, FactApiProgress} from '../../components/FactApiPanel'
 import {FactApiPreviewPane} from '../../components/FactApiPdfPreview'
 
 interface Customer {id_cliente:string; nombre:string; numero_documento:string; tipo_documento:string; tipo_persona:string; email?:string|null; telefono?:string|null; direccion?:string|null}
@@ -33,6 +33,8 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
   const [document,setDocument]=useState('')
   const [tipoDocumento,setTipoDocumento]=useState<TipoDocumentoCliente>('DNI')
   const formatoDocumento=documentosCliente[tipoDocumento]
+  const formatoCompleto = new RegExp(`^${formatoDocumento.patron}$`).test(document)
+  const rucIncorrecto = tipoDocumento === 'RUC' && formatoCompleto && !rucConsistente(document)
   const [customer,setCustomer]=useState('')
   const [email,setEmail]=useState('')
   const [telefono,setTelefono]=useState('')
@@ -150,7 +152,7 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
   const comprobante=receipt ? <>
     <p className="payment-success"><CheckCircle2 size={20}/>Cobro registrado</p>
     <p className="payment-note">Mesa {receipt.mesa} · {money(receipt.total)} · {receipt.metodo === 'EFECTIVO' ? 'Efectivo' : 'Tarjeta'}{receipt.prueba && ' · Venta simulada'}</p>
-    <FactApiPanel key={receipt.id} origin="VENTA" source={receipt.id} salon showAvailability previewTarget={previewTarget} autoPreviewFormat="A4"/>
+    <FactApiPanel key={receipt.id} origin="VENTA" source={receipt.id} salon showAvailability showProgress previewTarget={previewTarget} autoPreviewFormat="A4"/>
   </> : null
   return <main className="salon-payment">
     <header><div><span>SALÓN · {receipt?.local ?? account?.local ?? ''}</span><h1>{id ? 'Cobro y comprobante' : `Cobrar mesa ${mesa}`}</h1></div>
@@ -172,10 +174,17 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
               setPersonType('NATURAL');setCustomer('');setEmail('');setTelefono('');setDireccion('')
               setSelectedCustomer(null);setCustomers([]);setCustomerNotice('')
             }}>{Object.entries(documentosCliente).map(([codigo, datos])=><option key={codigo} value={codigo}>{datos.etiqueta}</option>)}</select></label>}
-            <label>{formatoDocumento.etiqueta}<input autoComplete="off" inputMode={formatoDocumento.numerico?'numeric':'text'} required
+            <div><label>{formatoDocumento.etiqueta}<input autoComplete="off" inputMode={formatoDocumento.numerico?'numeric':'text'} required
+              aria-describedby={tipoDocumento==='RUC'?'payment-ruc-feedback':undefined} aria-invalid={rucIncorrecto||undefined}
               pattern={formatoDocumento.patron} maxLength={formatoDocumento.maximo} value={document}
               onChange={e=>{identityRequest.current++;setDocument(formatoDocumento.numerico?e.target.value.replace(/\D/g,''):e.target.value)
                 setEmail('');setTelefono('');setDireccion('');setSelectedCustomer(null);setCustomers([])}}/></label>
+              {tipoDocumento==='RUC'&&<p id="payment-ruc-feedback" role="status"
+                className={`payment-note ${rucIncorrecto?'payment-ruc-error':''}`}>
+                {formatoCompleto ? (rucIncorrecto ? 'RUC inconsistente. Revisa los dígitos, incluido el último.'
+                  : 'RUC consistente. Puedes consultar sus datos.') : 'Ingresa los 11 dígitos del RUC.'}
+              </p>}
+            </div>
             <label>{tipoDocumento==='RUC' ? 'Razón social' : 'Nombres y apellidos'}<input required maxLength={200} value={customer} onChange={e=>{identityRequest.current++;setCustomer(e.target.value)}}/></label>
             <div className="payment-contact">
               <label>Correo (opcional)<input inputMode="email" autoComplete="off" maxLength={200} value={email}
@@ -188,7 +197,7 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
             </div>
             <div>
               <button type="button" disabled={!directoryReady||customerBusy||!document} onClick={()=>void searchCustomers()}>Buscar cliente registrado</button>
-              {consultaIdentidad&&<button type="button" disabled={!identityReady||customerBusy||!new RegExp(`^${formatoDocumento.patron}$`).test(document)} onClick={()=>void lookupIdentity()}>Consultar DNI/RUC</button>}
+              {consultaIdentidad&&<button type="button" disabled={!identityReady||customerBusy||!formatoCompleto||rucIncorrecto} onClick={()=>void lookupIdentity()}>Consultar DNI/RUC</button>}
               {consultaIdentidad&&!identityReady&&<p className="payment-note">Consulta externa pendiente de configurar el token de Factiliza. Puedes registrar al cliente manualmente.</p>}
               {tipoDocumento==='RUC'&&<label>Tipo de persona<select value={personaDetectada??personType}
                 disabled={personaDetectada!==null} onChange={e=>setPersonType(e.target.value)}>
@@ -227,6 +236,7 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
         <FactApiPreviewPane onTarget={setPreviewTarget}/>
       </div>
     </dialog>}
+    {busy&&!receipt&&<FactApiProgress className="payment-progress" label="Registrando el cobro" value={10}/>}
     <footer>{id ? <><button className="payment-exit" onClick={exit}>Salir</button><button className="payment-primary" onClick={regresarAlSalon}>Regresar al salón</button></>
       : <><button disabled={busy} onClick={()=>navigate(`/salon/mesa/${mesa}`,{replace:true})}>Cancelar</button>
         <button className="payment-primary" type="submit" form="payment-form" disabled={busy||!!receipt||!ready||!method}>{busy ? 'Registrando…' : 'Confirmar cobro'}</button></>}</footer>
