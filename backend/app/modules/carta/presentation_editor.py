@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.extensions import db
-from app.core.units import catalogo_unidades, valores_unidades, normalizar_medida, unidad_almacenamiento, obtener_unidad
+from app.core.units import catalogo_unidades, valores_unidades, normalizar_medida, unidad_almacenamiento
 from app.modules.auditoria.service import registrar_actividad, registrar_cambio
 from app.modules.recetas.editor_service import DatosInvalidos, cantidad, identidad
 from .measurements import ensure_fits, listar_medidas_menaje, obtener_menaje_con_bloqueo, serialize

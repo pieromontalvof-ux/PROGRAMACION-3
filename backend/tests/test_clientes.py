@@ -48,6 +48,7 @@ class ClienteRouteTests(unittest.TestCase):
             execute.return_value.scalar.return_value=True
             response=self.client.get('/api/v1/clientes?q=00123456&limit=15&offset=2',headers=self.headers(3))
             self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
             search.assert_called_once_with(7,'00123456',15,2)
             for query in ('limit=0','limit=101','offset=-1','limit=abc'):
                 self.assertEqual(self.client.get('/api/v1/clientes?'+query,headers=self.headers()).status_code,400)
@@ -76,7 +77,9 @@ class ClienteRouteTests(unittest.TestCase):
             token=create_access_token(identity='2',additional_claims={'tipo_token':'salon','id_local':9})
         headers={'Authorization':'Bearer '+token}
         with patch('app.modules.clientes.routes.validar_sesion_salon',return_value={'id_local':9,'perfil':3}), patch('app.modules.clientes.routes.buscar',return_value=[]) as search:
-            self.assertEqual(app.test_client().get('/api/salon/clientes',headers=headers).status_code,200)
+            response = app.test_client().get('/api/salon/clientes', headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
             search.assert_called_once_with(9,'',25,0)
         with patch('app.modules.clientes.routes.validar_sesion_salon',return_value={'id_local':9,'perfil':4}):
             self.assertEqual(app.test_client().get('/api/salon/clientes',headers=headers).status_code,403)

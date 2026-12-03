@@ -2,6 +2,7 @@
 import hashlib
 import re
 from datetime import timedelta
+from app.core.config import Config
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import create_access_token, get_jwt, get_jwt_identity, jwt_required
 from sqlalchemy import bindparam, func, select
@@ -85,7 +86,7 @@ def login_salon():
         db.session.commit()
         return jsonify(mensaje='No se pudo acceder. Revisa los datos o espera si agotaste los intentos.'),401
     db.session.execute(select(func.public.salon_reiniciar_pin(bindparam('id'))),{'id':fila['id_usuario']})
-    token=create_access_token(identity=str(fila['id_usuario']),expires_delta=timedelta(hours=2),additional_claims={
+    token=create_access_token(identity=str(fila['id_usuario']),expires_delta=timedelta(seconds=Config.SALON_SESION_SEGUNDOS),additional_claims={
         'tipo_token':'salon','id_local':datos['id_local'],'pin_version':fila['version'],
         'pin_actualizado':fila['actualizado_en'].isoformat()})
     db.session.commit()

@@ -29,4 +29,6 @@ def cargar():
         raise ValueError('INTEGRACIONES_VIGENCIA_DIAS supera INTEGRACIONES_VIGENCIA_MAX_DIAS.')
     if valores['INTEGRACIONES_HTTP_TIMEOUT_SEGUNDOS'] > valores['INTEGRACIONES_HTTP_PLAZO_SEGUNDOS']:
         raise ValueError('INTEGRACIONES_HTTP_TIMEOUT_SEGUNDOS supera INTEGRACIONES_HTTP_PLAZO_SEGUNDOS.')
+    if not valores['INTEGRACIONES_TELEFONO_MIN_DIGITOS'] <= valores['INTEGRACIONES_TELEFONO_MAX_DIGITOS'] <= 40:
+        raise ValueError('El rango de dígitos del teléfono debe ser válido y no superar 40.')
     return valores

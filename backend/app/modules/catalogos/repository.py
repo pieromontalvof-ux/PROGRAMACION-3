@@ -1,4 +1,5 @@
-from sqlalchemy import bindparam, func, select
+from sqlalchemy import bindparam, func, select, true
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from app.core.extensions import db
 from app.core.units import unidad_almacenamiento
@@ -47,9 +48,15 @@ def listar_categorias_producto_detalladas():
     ]
 
 
-def listar_proveedores():
-    consulta = select(func.public.catalogos_listar_proveedores().table_valued('id_proveedor', 'nombre', 'activo', 'datos_comerciales', 'ids_categorias'))
+def _origen_proveedores():
+    return func.public.catalogos_listar_proveedores().table_valued(
+        "id_proveedor", "nombre", "activo", "datos_comerciales", "ids_categorias",
+    )
 
+
+def listar_proveedores():
+    proveedores = _origen_proveedores()
+    consulta = select(proveedores).order_by(proveedores.c.nombre)
     resultado = db.session.execute(consulta)
 
     return [
@@ -58,17 +65,33 @@ def listar_proveedores():
     ]
 
 def listar_proveedores_detallados():
-    proveedores = listar_proveedores()
-    for proveedor in proveedores:
-        productos = productos_proveedor(proveedor["id_proveedor"])
-        categorias = db.session.execute(select(func.public.catalogos_listar_proveedores_detallados(bindparam('id'))), {"id": proveedor["id_proveedor"]}).scalars().all()
-        proveedor.update(
-            total_productos=len(productos),
-            productos_activos=sum(1 for p in productos if p["activo"]),
-            productos_inactivos=sum(1 for p in productos if not p["activo"]),
-            total_categorias=len(categorias), categorias=list(categorias),
-        )
-    return proveedores
+    proveedores = _origen_proveedores()
+    productos = func.public.catalogos_productos_proveedor(
+        proveedores.c.id_proveedor, False,
+    ).table_valued("id_producto", "codigo", "nombre", "activo", "id_categoria")
+    conteos = select(
+        func.count().label("total_productos"),
+        func.count().filter(productos.c.activo).label("productos_activos"),
+    ).select_from(productos).lateral()
+    categoria = func.public.catalogos_listar_proveedores_detallados(
+        proveedores.c.id_proveedor,
+    ).column_valued("categoria")
+    detalle = select(
+        func.array_agg(aggregate_order_by(categoria, categoria)).label("categorias"),
+    ).lateral()
+    consulta = (
+        select(proveedores, conteos, detalle)
+        .select_from(proveedores.join(conteos, true()).join(detalle, true()))
+        .order_by(proveedores.c.nombre)
+    )
+    resultado = []
+    for fila in db.session.execute(consulta).mappings():
+        proveedor = dict(fila)
+        proveedor["categorias"] = proveedor["categorias"] or []
+        proveedor["total_categorias"] = len(proveedor["categorias"])
+        proveedor["productos_inactivos"] = proveedor["total_productos"] - proveedor["productos_activos"]
+        resultado.append(proveedor)
+    return resultado
 
 
 def categorias_proveedor(id_proveedor):

@@ -26,7 +26,7 @@ def insertar_actividad(
     return db.session.execute(select(alta)).scalar_one()
 
 
-def consultar_actividades(limite: int = 50):
+def consultar_actividades(limite: int):
     filas = func.public.auditoria_actividades(
         limite, perfil_tiene_capacidad(get_jwt().get('id_perfil'), 'administrar_globalmente'), local_actual()
     ).table_valued(

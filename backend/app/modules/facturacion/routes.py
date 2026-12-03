@@ -1,7 +1,6 @@
 """Store-scoped status and private document downloads; no upstream token exposed."""
 import hashlib
 from io import BytesIO
-from pathlib import Path
 from flask import Blueprint, jsonify, request, send_file
 from sqlalchemy import Uuid, bindparam, cast, func, select
 from werkzeug.exceptions import BadRequest, Conflict, NotFound, ServiceUnavailable
@@ -9,8 +8,7 @@ from app.core.extensions import db
 from app.modules.clientes.routes import acceso
 from .service import enqueue_source
 from .repository import installed
-from .worker import storage_root
-from .storage import read_document
+from .storage import read_document, storage_root
 
 fact_api_bp=Blueprint('fact_api',__name__)
 salon_fact_api_bp=Blueprint('salon_fact_api',__name__)
@@ -68,11 +66,8 @@ def download_original(local,identity):
     )),
                            {'id':str(identity),'local':local}).mappings().first()
     if not row:raise NotFound('Original no encontrado en este local.')
-    path=(storage_root()/row['ruta']).resolve()
-    if not path.is_relative_to(storage_root()) or not path.is_file():raise NotFound('Original no disponible.')
-    if hashlib.sha256(path.read_bytes()).hexdigest()!=row['sha256']:raise Conflict('Integridad del original no válida.')
-    return send_file(path,as_attachment=True,download_name=f"original_{identity}.{row['formato'].lower()}",
-                     mimetype='application/pdf' if row['formato']=='PDF' else 'application/xml')
+    extension = row['formato'].lower()
+    return descargar_archivo(row, extension, f'original_{identity}.{extension}')
 
 
 @fact_api_bp.post('/<origin>/<int:source>')
@@ -109,6 +104,11 @@ def download(local,identity):
         'id_archivo', 'id_documento', 'formato', 'ruta', 'sha256', 'bytes', 'creado_en'
     )),{'id':str(identity),'local':local}).mappings().first()
     if not row:raise NotFound('Archivo no encontrado en este local.')
+    extension = 'xml' if row['formato'] == 'XML' else 'pdf'
+    return descargar_archivo(row, extension, f"{row['id_documento']}_{row['formato']}.{extension}")
+
+
+def descargar_archivo(row, extension, nombre):
     try:
         data = read_document(row['ruta'], row['bytes'], storage_root())
     except FileNotFoundError:
@@ -117,9 +117,8 @@ def download(local,identity):
         raise ServiceUnavailable('No se pudo acceder al almacenamiento del comprobante.') from None
     if len(data) != row['bytes'] or hashlib.sha256(data).hexdigest()!=row['sha256']:
         raise Conflict('La integridad del archivo no coincide. Revisa el respaldo.')
-    extension = 'xml' if row['formato'] == 'XML' else 'pdf'
-    response=send_file(BytesIO(data),mimetype=f'application/{extension}',as_attachment=True,
-                       download_name=f"{row['id_documento']}_{row['formato']}.{extension}")
+    response = send_file(BytesIO(data), mimetype=f'application/{extension}',
+                         as_attachment=True, download_name=nombre)
     response.headers['Cache-Control']='private, no-store'
     response.headers['X-Content-Type-Options']='nosniff'
     return response

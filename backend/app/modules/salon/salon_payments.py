@@ -11,9 +11,10 @@ from flask_jwt_extended import jwt_required
 from sqlalchemy import bindparam, func, select
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.core.profile_capabilities import perfil_tiene_capacidad
 from app.core.extensions import db
-from app.modules.salon.salon_orders import contexto, obtener, nombre_presentacion
+from app.modules.salon.salon_orders import contexto, obtener
 from app.modules.clientes.documentos import documento_valido
 from app.modules.auditoria.service import registrar_actividad
 
@@ -181,8 +182,8 @@ def respuesta(fila):
 
 
 def filtros_diario(args, hoy=None):
-    from datetime import date, datetime, time, timedelta, timezone
-    zona=timezone(timedelta(hours=-5))
+    from datetime import date, datetime, time, timedelta
+    zona=ZONA_HORARIA_LIMA
     hoy=hoy or datetime.now(zona).date()
     try:
         desde=date.fromisoformat(args.get('desde') or hoy.isoformat())

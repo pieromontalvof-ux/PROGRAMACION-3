@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity
 from sqlalchemy import Numeric, bindparam, cast, func, select
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.core.profile_capabilities import perfil_tiene_capacidad
 from app.core.extensions import db
 from app.core.stock_local import inventario_operativo_instalado as instalado
@@ -176,12 +177,12 @@ def mix():
 @requiere_permiso('stock_actual', 'consultar')
 def demanda():
     from .demand import report
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
     local, _, _ = contexto('gestionar_inventario')
     desde, hasta = rango()
     if not db.session.execute(select(func.public.inv_operativo_demanda())).scalar():
         raise Conflict('Falta instalar el registro de cobros de Salón para analizar demanda')
-    if hasta > datetime.now(timezone(timedelta(hours=-5))).date():
+    if hasta > datetime.now(ZONA_HORARIA_LIMA).date():
         raise BadRequest('El análisis de ventas no admite fechas futuras')
     if request.args.get('detalle') == 'productos':
         from .product_outlook import report as product_report
@@ -193,12 +194,12 @@ def demanda():
 @requiere_permiso('promociones', 'consultar')
 def demanda_global():
     from .demand_global import report
-    from datetime import datetime,timedelta,timezone
+    from datetime import datetime,timedelta
     if not perfil_tiene_capacidad(get_jwt().get('id_perfil'), 'administrar_globalmente'):
         raise Forbidden('El análisis global requiere Administrador del sistema')
     if set(request.args)-{'desde','hasta'}:
         raise BadRequest('El análisis global considera todas las tiendas; no admite cambiar el local')
-    today=datetime.now(timezone(timedelta(hours=-5))).date()
+    today=datetime.now(ZONA_HORARIA_LIMA).date()
     try:
         start=date.fromisoformat(request.args.get('desde',(today-timedelta(days=29)).isoformat()))
         end=date.fromisoformat(request.args.get('hasta',today.isoformat()))

@@ -16,7 +16,7 @@ def historial_actividades():
 @auditoria_bp.get("")
 @requiere_permiso(id_opcion_menu='actividades_sistema', accion="consultar")
 def obtener_actividades():
-    limite = request.args.get("limite", default=50, type=int)
+    limite = request.args.get("limite", type=int)
 
     return jsonify({
         "actividades": listar_actividades(limite)

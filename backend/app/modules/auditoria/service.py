@@ -1,3 +1,4 @@
+from app.core.config import Config
 from flask import has_request_context
 from flask_jwt_extended import get_jwt
 
@@ -67,8 +68,10 @@ def registrar_actividad(
     )
 
 
-def listar_actividades(limite: int = 50):
-    limite = max(1, min(limite, 100))
+def listar_actividades(limite: int | None = None):
+    if limite is None:
+        limite = Config.AUDITORIA_FILAS_PREDETERMINADAS
+    limite = max(1, min(limite, Config.AUDITORIA_FILAS_MAXIMAS))
     actividades = consultar_actividades(limite)
 
     return [

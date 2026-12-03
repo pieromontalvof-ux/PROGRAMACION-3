@@ -1,32 +1,201 @@
-/* Compact sales console: list and detail share the available workspace. */
-.sales-journal{height:100dvh;display:flex;flex-direction:column;gap:10px;overflow:hidden;background:var(--ui-bg,#f3f7f4);color:var(--ui-text,#183b30);padding:0 14px 14px;font-size:14px}
-.sales-journal>header{flex:none;margin:0 -14px;padding:12px 18px;background:linear-gradient(110deg,#063d2e,#087d59);color:white;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.sales-journal h1{font-size:1.25rem;display:flex;gap:8px;align-items:center;margin:3px 0 0}.sales-journal h1 svg{width:20px;height:20px}.sales-journal header span{font-size:.72rem;letter-spacing:.06em}.sales-journal header a{display:flex;gap:8px;align-items:center;color:white;border:1px solid #ffffff70;border-radius:6px;padding:9px 12px;text-decoration:none}
-.journal-filters{flex:none;display:flex;flex-wrap:wrap;gap:10px;align-items:end;background:var(--ui-surface,white);padding:10px 12px;border:1px solid var(--ui-border,#d2ded6);border-radius:8px}.journal-filters label{display:flex;flex:1 1 130px;flex-direction:column;gap:4px;font-size:.8rem;font-weight:600}.journal-filters input,.journal-filters select{min-width:0;width:100%;height:36px;padding:6px 9px;border:1px solid var(--ui-border,#cadbd1);border-radius:5px;background:var(--ui-surface,white);color:inherit;font:inherit}
-.sales-journal button{font:inherit;cursor:pointer;border-radius:5px}.sales-journal button:disabled{opacity:.5;cursor:default}.sales-journal :is(button,input,select,a):focus-visible{outline:3px solid #13b681;outline-offset:2px}.journal-filters>button{display:flex;align-items:center;gap:6px;padding:8px 16px;height:36px;background:#006747;color:white;border:0}
-.journal-totals{display:flex;flex:none;gap:0;border:1px solid var(--ui-border,#d2ded6);border-radius:7px;background:var(--ui-surface,white);padding:9px 0}.journal-totals>div{flex:1;display:flex;gap:12px;align-items:center;padding:0 16px;border-right:1px solid var(--ui-border,#d2ded6)}.journal-totals>div:last-child{border:0}.journal-totals span,.journal-muted{color:var(--ui-muted,#567366);font-size:.8rem}.journal-totals strong{font-size:1rem;font-variant-numeric:tabular-nums}
-.journal-panels{flex:1;min-height:0;display:grid;grid-template-columns:minmax(270px, 24%) minmax(0,1fr);gap:12px}.journal-list,.journal-detail{background:var(--ui-surface,white);border:1px solid var(--ui-border,#d2ded6);border-radius:8px;padding:12px;min-width:0;min-height:0;display:flex;flex-direction:column}.sales-journal h2{font-size:1rem;margin:0 0 6px}.journal-list>.journal-muted{margin:0 0 10px}.journal-sales-scroll{flex:1;min-height:0;overflow:auto}.journal-sales-table{width:100%;border-collapse:collapse;font-size:.8rem;font-variant-numeric:tabular-nums}.journal-sales-table th{text-align:left;position:sticky;top:0;background:#e8f1ec;color:#234c3b;padding:8px 5px;z-index:1;white-space:nowrap}.journal-sales-table td{padding:0 5px;border-bottom:1px solid var(--ui-border,#d2ded6);white-space:nowrap;height:36px}.journal-sales-table :is(th,td):last-child{text-align:right}.journal-sales-table button{border:0;padding:8px 0;background:transparent;color:inherit;font-weight:600;text-align:left;white-space:nowrap;width:100%}.journal-sales-table tr.is-selected{background:#dcefe5;color:#064d36;box-shadow:inset 3px 0 #007c54}.journal-sales-table tbody tr:hover{background:#edf6f0}.journal-pagination{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;font-size:.8rem}.journal-pagination button{padding:7px 10px;background:transparent;color:inherit;border:1px solid var(--ui-border,#d2ded6)}
-.journal-detail-heading{display:flex;flex:none;justify-content:space-between;gap:16px;align-items:center;border-bottom:1px solid var(--ui-border,#d2ded6);padding-bottom:8px}.journal-detail-heading h2{margin:3px 0 0;font-size:1.1rem}.journal-detail-heading>strong{font-size:1.25rem;white-space:nowrap}.journal-detail dl{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;margin:12px 0}.journal-detail dt{font-size:.75rem;color:var(--ui-muted,#567366);margin-bottom:3px}.journal-detail dd{margin:0;overflow-wrap:anywhere;font-size:.86rem}.journal-table-wrap{flex:none;overflow:auto;border:1px solid var(--ui-border,#d2ded6);border-radius:5px}.journal-detail table{border-collapse:separate;border-spacing:0;width:100%;font-size:.87rem}.journal-detail th{background:#07533e;color:white;text-align:left;padding:10px;position:sticky;top:0;z-index:1}.journal-detail td{padding:10px;border-bottom:1px solid var(--ui-border,#d2ded6);vertical-align:top}.journal-detail :is(td,th):nth-last-child(-n+2){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.journal-detail td small{display:block;color:var(--ui-muted,#567366);margin-top:4px}.journal-detail tfoot th{background:#eff6f2;color:inherit;text-align:right;position:static}.journal-detail tfoot td{font-weight:700;background:#eff6f2}.journal-detail>.journal-muted{margin:8px 0}.journal-error{padding:12px;background:#fff0ed;color:#942b20;border-radius:6px}.journal-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(max-width:850px){.sales-journal{height:auto;min-height:100dvh;overflow:visible}.journal-panels{grid-template-columns:minmax(0,1fr);flex:none}.journal-sales-scroll{max-height:280px;flex:none}.journal-totals{flex-wrap:wrap;gap:10px}.journal-totals>div{flex:1 1 40%;border:0}.journal-detail dl{grid-template-columns:repeat(2,minmax(0,1fr))}.journal-detail table{min-width:460px}.sales-journal>header{flex-wrap:wrap}.journal-filters input,.journal-filters select,.journal-filters>button{height:44px}.journal-sales-table td{height:44px}.journal-sales-table button{padding:12px 0}}
-
-.sale-actions{border-top:1px solid #d0ddd5;padding-top:12px;margin-top:12px}.sale-action-buttons{display:flex;gap:12px;margin:12px 0}.sale-actions form{display:grid;gap:12px;max-width:600px}.sale-actions label{display:grid;gap:5px}.sale-actions textarea{min-height:80px}.sale-actions input,.sale-actions select,.sale-actions textarea{padding:9px;border:1px solid #b8ccc3;border-radius:7px}.sale-actions button{padding:9px 14px;border:1px solid #b8ccc3;border-radius:7px;cursor:pointer}
-.journal-daily-closures {
+.sales-journal {
+  --journal-green: #075537;
+  --journal-dark: #11342a;
+  --journal-line: #cddbd4;
+  --journal-surface: #fbfcfb;
+  --journal-tint: #e0ede1;
+  box-sizing: border-box;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  padding: 0 14px 14px;
+  background: #f0f5f1;
+  color: #132c24;
+  font-size: 14px;
+}
+.sales-journal > header {
   flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 22px;
+  margin: 0 -14px;
+  padding: 10px clamp(14px, 1.7vw, 28px);
+  background: linear-gradient(110deg, #06442e, #075e3d);
+  color: white;
 }
-
-.journal-daily-closures summary {
-  cursor: pointer;
-  font-weight: 600;
+.journal-title, .sales-journal h1, .sales-journal header a {
+  display: flex;
+  align-items: center;
 }
-
-.journal-daily-closures .journal-sales-scroll {
-  max-height: min(220px, 28vh);
+.journal-title { gap: clamp(12px, 1.65vw, 28px); }
+.journal-title > span {
+  padding-right: clamp(12px, 1.65vw, 28px);
+  border-right: 1px solid #ffffff7a;
+  font-size: clamp(.88rem, 1.2vw, 1.15rem);
+  font-weight: 650;
 }
-
-.journal-daily-closures tbody th {
-  position: static;
-  background: transparent;
+.sales-journal h1 {
+  gap: 12px;
+  margin: 0;
+  font-size: clamp(1.2rem, 2vw, 1.9rem);
+  line-height: 1.15;
 }
-
-.journal-detail { overflow: auto; overscroll-behavior: contain; }
-.journal-detail > .fact-api-panel { flex: none; margin: 12px 0 0; }
+.sales-journal h1 svg { width: 1.12em; height: 1.12em; flex: none; }
+.sales-journal header a {
+  gap: 8px;
+  min-height: 42px;
+  padding: 5px 13px;
+  border: 1px solid #ffffff95;
+  border-radius: 8px;
+  color: white;
+  text-decoration: none;
+}
+.sales-journal header a:hover { background: #ffffff20; }
+.journal-filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 9px clamp(9px, 1.1vw, 18px);
+  padding: 2px 12px 10px;
+  border-bottom: 1px solid var(--journal-line);
+}
+.journal-filters label { display: grid; flex: 1 1 130px; gap: 4px; font-weight: 700; }
+.journal-filters input, .journal-filters select {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  height: 39px;
+  padding: 6px 10px;
+  border: 1px solid var(--journal-line);
+  border-radius: 7px;
+  background: var(--journal-surface);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.sales-journal button { font: inherit; cursor: pointer; border-radius: 7px; }
+.sales-journal button:disabled { opacity: .5; cursor: default; }
+.sales-journal :is(button,input,select,a):focus-visible { outline: 3px solid #11875c; outline-offset: 2px; }
+.journal-filters > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 39px;
+  padding: 0 18px;
+  border: 1px solid var(--journal-green);
+  background: var(--journal-green);
+  color: white;
+  font-weight: 700;
+}
+.journal-totals {
+  display: flex;
+  flex: none;
+  padding: 5px 0;
+  border: 1px solid var(--journal-line);
+  border-radius: 7px;
+  background: var(--journal-surface);
+}
+.journal-totals > div { display: flex; flex: 1; align-items: baseline; gap: 8px; padding: 0 12px; border-right: 1px solid var(--journal-line); }
+.journal-totals > div:last-child { border: 0; }
+.journal-totals span, .journal-muted { color: #425b50; font-size: .83rem; }
+.journal-totals strong { font-variant-numeric: tabular-nums; }
+.journal-panels { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(270px, 27.5%) minmax(0, 1fr); gap: 12px; }
+.journal-list, .journal-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--journal-line);
+  border-radius: 9px;
+  background: var(--journal-surface);
+}
+.journal-detail { background: #f8fbf8; }
+.journal-band {
+  flex: none;
+  margin: 0;
+  padding: 9px clamp(12px, 1.2vw, 20px);
+  background: var(--journal-green);
+  color: white;
+  font-size: clamp(1rem, 1.52vw, 1.4rem);
+  line-height: 1.2;
+}
+.journal-list > .journal-muted { margin: 10px 13px 12px; }
+.journal-sales-scroll { flex: 1; min-height: 0; overflow: auto; }
+.journal-list > .journal-sales-scroll { margin: 0 10px; }
+.journal-sales-table { width: 100%; border-spacing: 0; font-size: .87rem; font-variant-numeric: tabular-nums; }
+.journal-sales-table th { position: sticky; top: 0; z-index: 1; padding: 9px 8px; background: var(--journal-tint); color: var(--journal-dark); text-align: left; white-space: nowrap; }
+.journal-sales-table td { height: 39px; padding: 0 8px; border-bottom: 1px solid var(--journal-line); white-space: nowrap; }
+.journal-sales-table :is(th,td):last-child { text-align: right; }
+.journal-sales-table button { width: 100%; padding: 8px 0; border: 0; background: transparent; color: inherit; text-align: left; font-weight: 650; }
+.journal-sales-table tbody tr:hover { background: #edf6f0; }
+.journal-sales-table tr.is-selected { background: #c9efe1; color: #074934; box-shadow: inset 4px 0 #0a875b; }
+.journal-pagination { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; font-size: .86rem; }
+.journal-pagination button { min-height: 36px; padding: 6px 10px; border: 1px solid var(--journal-line); background: #f3f7f4; color: inherit; }
+.journal-detail-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 13px; padding: 0 12px 12px; overflow: auto; overscroll-behavior: contain; }
+.journal-detail-message { padding: 0 12px; }
+.journal-detail-heading { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 4px 0; }
+.journal-detail-heading h3 { margin: 0; color: var(--journal-dark); font-size: clamp(1.12rem, 1.6vw, 1.45rem); }
+.journal-document-type, .journal-demo { border-radius: 7px; padding: 4px 9px; font-weight: 600; }
+.journal-document-type { border: 1px solid #6cb68c; background: #e8f5e9; color: var(--journal-dark); }
+.journal-demo { background: #fff0cd; color: #674b12; }
+.journal-sale-data { flex: none; border: 1px solid var(--journal-line); border-radius: 8px; overflow: hidden; }
+.journal-sale-data h3 { margin: 0; padding: 6px 12px; background: #d9eada; color: var(--journal-dark); font-size: 1.12rem; }
+.journal-sale-data dl { display: flex; flex-wrap: wrap; gap: 10px 0; margin: 0; padding: 10px 0; }
+.journal-sale-data dl > div { flex: 1 1 auto; padding: 0 12px; border-right: 1px solid var(--journal-line); }
+.journal-sale-data dl > div:last-child { border: 0; }
+.journal-sale-data dt { margin-bottom: 3px; color: #425b50; font-size: .84rem; }
+.journal-sale-data dd { margin: 0; overflow-wrap: anywhere; font-size: .92rem; }
+.journal-detail-body > .fact-api-panel { flex: none; margin: 0; }
+.journal-detail-body > .fact-api-panel--journal { background: #f6faf7; border-color: var(--journal-line); padding: 8px 12px; }
+.fact-api-panel--journal .fact-api-heading { font-size: .88rem; }
+.fact-api-panel--journal .fact-api-heading:has(+ .journal-sr-only) { margin-bottom: 7px; }
+.fact-api-panel--journal .fact-api-actions--journal { gap: 8px 16px; align-items: center; }
+.fact-api-actions--journal > div { align-items: center; }
+.fact-api-actions--journal > div + div { border-left: 1px solid var(--journal-line); padding-left: 14px; }
+.fact-api-actions--journal strong { margin-right: 4px; }
+.fact-api-actions--journal button { display: inline-flex; align-items: center; gap: 7px; min-height: 37px; border-color: #5f9b7e; padding: 5px 10px; }
+.fact-api-actions--journal button svg { width: 17px; height: 17px; }
+.journal-table-wrap { flex: none; overflow: auto; border: 1px solid var(--journal-line); border-radius: 8px; }
+.journal-detail table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .9rem; }
+.journal-detail th { background: var(--journal-green); color: white; text-align: left; padding: 9px 10px; }
+.journal-detail td { padding: 8px 10px; border-bottom: 1px solid var(--journal-line); vertical-align: top; }
+.journal-detail thead th:nth-last-child(-n+2), .journal-detail td:nth-last-child(-n+2) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.journal-detail td small { display: block; margin-top: 4px; color: #425b50; }
+.journal-detail tfoot th, .journal-detail tfoot td { background: var(--journal-tint); color: var(--journal-dark); font-weight: 750; text-align: right; border: 0; }
+.journal-error { margin: 0; padding: 12px; background: #fff0ed; color: #942b20; border-radius: 6px; }
+.journal-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sale-actions { flex: none; margin-top: auto; padding-top: 10px; }
+.sale-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 4px; }
+.sale-actions form { display: grid; gap: 12px; max-width: 600px; }
+.sale-actions label { display: grid; gap: 5px; }
+.sale-actions textarea { min-height: 80px; }
+.sale-actions input, .sale-actions select, .sale-actions textarea { padding: 9px; border: 1px solid var(--journal-line); border-radius: 7px; }
+.sale-actions button { min-height: 40px; padding: 8px 14px; border: 1px solid #7ea293; border-radius: 7px; cursor: pointer; background: #f8fbf8; color: inherit; }
+.sale-actions .sale-action-danger { border-color: #b33a37; color: #a52724; }
+.sale-actions .sale-action-danger:hover { background: #fff0ed; }
+.journal-daily-closures { flex: none; }
+.journal-daily-closures summary { cursor: pointer; font-weight: 600; }
+.journal-daily-closures .journal-sales-scroll { max-height: min(220px, 28vh); }
+.journal-daily-closures tbody th { position: static; background: transparent; }
+@media (max-width: 850px) {
+  .sales-journal { height: auto; min-height: 100dvh; overflow: visible; }
+  .sales-journal > header { flex-wrap: wrap; }
+  .journal-panels { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .journal-sales-scroll { max-height: 280px; flex: none; }
+  .journal-totals { flex-wrap: wrap; gap: 6px; }
+  .journal-totals > div { flex: 1 1 40%; border: 0; }
+  .journal-detail-body { overflow: visible; }
+  .journal-filters input, .journal-filters select, .journal-filters > button { height: 44px; }
+  .journal-detail table { min-width: 420px; }
+}
+@media (max-width: 560px) {
+  .journal-title { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .journal-title > span { border: 0; }
+  .journal-sale-data dl > div { flex: 1 1 38%; }
+  .fact-api-actions--journal > div + div { border: 0; padding-left: 0; }
+}

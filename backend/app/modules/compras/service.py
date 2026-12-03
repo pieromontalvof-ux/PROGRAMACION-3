@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from app.core.extensions import db

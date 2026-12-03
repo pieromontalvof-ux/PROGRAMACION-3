@@ -76,7 +76,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_shutdown_drains_web_before_workers_and_allows_gunicorn_35_seconds(self):
         module=self.runtime
-        processes=[MagicMock() for _ in range(4)]
+        processes=[MagicMock() for _ in range(5)]
         for process in processes:process.poll.return_value=None
         events=[]
         for index,process in enumerate(processes):
@@ -90,8 +90,8 @@ class DeploymentTests(unittest.TestCase):
              patch.object(module,'wait_bridge'),patch.object(module.subprocess,'Popen',side_effect=processes), \
              patch.object(module.signal,'signal',side_effect=register),patch.object(module.time,'sleep',side_effect=interrupt):
             module.main()
-        self.assertEqual(events[:2],[3,2])
-        processes[3].wait.assert_called_with(timeout=35)
+        self.assertEqual(events[:2],[4,2])
+        processes[4].wait.assert_called_with(timeout=35)
         processes[2].wait.assert_any_call(timeout=65)
 
     def test_supervisor_waits_for_previous_leader_during_rollout(self):
@@ -107,7 +107,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(module.main(),0)
         sleep.assert_called_once_with(2)
 
-    @unittest.skipUnless(os.getenv('LOCAL_SCOPE_TEST_DB')=='1','PostgreSQL aislado')
+    @unittest.skipUnless(os.getenv('DEPLOYMENT_TEST_DB') == '1', 'PostgreSQL temporal con jornadas')
     def test_migrations_are_repeatable_and_preserve_business_tables(self):
         from sqlalchemy import create_engine,text
         from sqlalchemy.engine import make_url

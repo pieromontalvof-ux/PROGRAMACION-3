@@ -5,7 +5,8 @@ from xml.etree import ElementTree
 from sqlalchemy import Uuid, bindparam, cast, func, select
 from app.core.extensions import db
 from .repository import nombre_local
-from .worker import carpeta_documentos, fecha_local, storage_root
+from .storage import storage_root
+from .worker import carpeta_documentos, fecha_local
 
 
 def validate_file(data, kind):

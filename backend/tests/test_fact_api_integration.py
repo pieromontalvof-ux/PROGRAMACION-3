@@ -20,6 +20,8 @@ class QueueTests(unittest.TestCase):
         self.app=create_app()
         self.app.config['JWT_SECRET_KEY']='fact-api-integration-test-secret-over-32-characters'
         self.ctx=self.app.app_context();self.ctx.push()
+        self.addCleanup(self.ctx.pop)
+        self.addCleanup(db.session.remove)
         migration=Path(__file__).resolve().parents[2]/'database/migrations/20261121_fact_api_queue.sql'
         db.session.execute(text(migration.read_text(encoding='utf-8').replace('BEGIN;','').replace('COMMIT;','')))
         migration=migration.with_name('20261121_fact_api_autoscale.sql')
@@ -34,7 +36,7 @@ class QueueTests(unittest.TestCase):
         db.session.commit()
 
     def tearDown(self):
-        db.session.rollback();db.session.remove();self.ctx.pop()
+        db.session.rollback()
 
     def test_same_payload_is_one_operation_and_revisions_are_separate(self):
         from app.modules.facturacion.repository import enqueue

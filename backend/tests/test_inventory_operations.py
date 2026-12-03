@@ -17,6 +17,8 @@ class OperationalTests(unittest.TestCase):
 
     def setUp(self):
         orders.SalonOrderTests.setUp(self)
+        db.session.execute(text("""INSERT INTO usuario_perfiles(id_usuario,id_perfil,usuario_asignacion)
+                                  VALUES (2,4,1) ON CONFLICT DO NOTHING"""))
         self.manager=self.token(2)
         self.member=self.token(4)
 
@@ -102,7 +104,7 @@ class OperationalTests(unittest.TestCase):
         db.session.execute(text("UPDATE inventario_jornada SET fecha=DATE '2026-09-26' WHERE id_jornada=:id"),{'id':identity})
         self.guardar(enviar=True)
         self.assertEqual(self.api(f'dias/{identity}/cerrar',{}).status_code,409)
-        db.session.execute(text("INSERT INTO receta(id_receta,id_presentacion_venta) VALUES(9800,9800); INSERT INTO receta_detalle(id_receta,tipo_componente,id_producto,cantidad,unidad) VALUES(9800,'PRODUCTO',1,2,'UNI')"))
+        db.session.execute(text("INSERT INTO receta(id_receta,id_presentacion_venta) VALUES(9800,9800); INSERT INTO receta_detalle(id_receta,tipo_componente,id_producto,cantidad,unidad) VALUES(9800,'PRODUCTO',1,2,'C62')"))
         account=self.client.get('/api/salon/mesas/M01/cuenta',headers=self.headers).json
         data=dict(clave=str(uuid.uuid4()),revision=account['revision'],tipo='BOLETA',metodo='EFECTIVO')
         paid=self.client.post('/api/salon/mesas/M01/emitir',headers=self.headers,json=data)

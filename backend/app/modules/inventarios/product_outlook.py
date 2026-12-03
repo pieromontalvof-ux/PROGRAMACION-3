@@ -5,7 +5,8 @@ the whole menu, never from pretending an ingredient is exclusive to one drink.
 """
 
 from sqlalchemy import bindparam, func, select
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from app.core.calendario import ZONA_HORARIA_LIMA
 
 
 def calculate(historical, weekly, recipes, subproducts, known_stock, start):
@@ -134,7 +135,7 @@ def report(local,start,end):
     from .operativo import filas,serial
     from app.modules.recetas.repository import listar_recetas_detalladas
     from app.modules.produccion.repository import listar_subproductos_detallados
-    today=datetime.now(timezone(timedelta(hours=-5))).date()
+    today=datetime.now(ZONA_HORARIA_LIMA).date()
     # Use complete historical days; historical totals retain the chosen window.
     anchor=min(end+timedelta(days=1),today)
     historical=demand.report(local,start,end)

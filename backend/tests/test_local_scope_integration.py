@@ -167,7 +167,7 @@ class LocalScopeIntegrationTests(unittest.TestCase):
         response=self.app.test_client().get('/api/inventarios/stock',
             headers={'Authorization':'Bearer '+token})
         self.assertEqual(response.status_code,409)
-        self.assertIn('archivo 03',response.json['mensaje'])
+        self.assertIn('requieren actualizar la base de datos', response.json['mensaje'])
 
     def test_missing_migration_fails_cleanly(self):
         db.session.execute(text('ALTER TABLE inventario_cierre DROP CONSTRAINT uq_inventario_local_fecha'))

@@ -780,8 +780,9 @@ def registrar_pagina(trabajo, host, colecciones, es_acadesys, resumen, errores, 
             campo = {'NUEVO': 'nuevos', 'ACTUALIZAR': 'cambios', 'YA_REGISTRADO': 'repetidos',
                      'POR_COMPARAR': 'por_comparar'}[modo]
             conteo[campo] = conteo.get(campo, 0) + 1
-        for inicio_lote in range(0, len(pendientes), 500):
-            db.session.execute(insert(Solicitud.__table__).values(pendientes[inicio_lote:inicio_lote + 500]))
+        filas_por_insercion = current_app.config['INTEGRACIONES_FILAS_POR_INSERCION']
+        for inicio_lote in range(0, len(pendientes), filas_por_insercion):
+            db.session.execute(insert(Solicitud.__table__).values(pendientes[inicio_lote:inicio_lote + filas_por_insercion]))
 
 
 def procesar_consulta():

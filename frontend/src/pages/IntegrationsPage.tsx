@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { Copy, Plus, Send } from 'lucide-react'
+import { ChevronRight, Copy, LockKeyhole, Plug, Plus, RefreshCw, Send } from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../context/authState'
 import { API_BASE_URL } from '../config'
@@ -184,13 +184,6 @@ function TrazaRegistro({ fila, nombre }: { fila: Solicitud; nombre: string }) {
   </section>
 }
 
-const seccionesIntegracion = {
-  claves: 'Nuestra API',
-  consulta: 'Consultar otra API',
-  bandeja: 'Bandeja',
-  historial: 'Historial',
-} as const
-
 export function IntegrationsPage() {
   const { token, localActivo } = useAuth()
   const { seccion: ruta } = useParams()
@@ -222,6 +215,7 @@ export function IntegrationsPage() {
   const [identificadorVisible, setIdentificadorVisible] = useState<string | null>(null)
   const [claveGenerada, setClaveGenerada] = useState<(ClaveAPI & { clave: string }) | null>(null)
   const [claves, setClaves] = useState<ClaveAPI[]>([])
+  const [horaClaves, setHoraClaves] = useState(Date.now)
   const [revisionClaves, setRevisionClaves] = useState(0)
   const [errorClaves, setErrorClaves] = useState('')
   const [pagina, setPagina] = useState(1)
@@ -231,6 +225,18 @@ export function IntegrationsPage() {
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [aviso, setAviso] = useState('')
   const [error, setError] = useState('')
+  const [seccionAnterior, setSeccionAnterior] = useState(seccion)
+  if (seccion !== seccionAnterior) {
+    setSeccionAnterior(seccion)
+    setPagina(1)
+    setConsultaRevision(null)
+    setPaginaHistorial(1)
+    setBandeja(null)
+    setHistorial(null)
+    setSeleccion([])
+    setError('')
+    setAviso('')
+  }
   const clavePropia = claveGenerada?.id_local === localActivo?.id_local ? claveGenerada?.clave : undefined
   const base = API_BASE_URL.replace(/\/$/, '') + '/v1/integraciones'
   const urlSalida = new URL(`${base}/salida`, window.location.origin)
@@ -275,6 +281,7 @@ export function IntegrationsPage() {
       if (!respuesta.ok) throw new Error(datos.mensaje ?? 'No se pudieron cargar las claves.')
       if (!control.signal.aborted) {
         setClaves(datos.claves)
+        setHoraClaves(Date.now())
         setConfigVigencia({ dias: datos.vigencia_dias, maximo: datos.vigencia_max_dias })
         setErrorClaves('')
       }
@@ -287,29 +294,20 @@ export function IntegrationsPage() {
   useEffect(() => {
     if (!token || !seguimiento) return
     const control = new AbortController()
-    setErrorHistorial('')
     fetch(`${base}/historial/consultas?pagina=${paginaHistorial}&por_revisar=${seccion === 'bandeja' ? 1 : 0}`, {
       headers: { Authorization: `Bearer ${token}` }, signal: control.signal,
     }).then(async respuesta => {
       const datos = await respuesta.json()
       if (!respuesta.ok) throw new Error(datos.mensaje ?? 'No se pudo cargar el historial.')
-      if (!control.signal.aborted) setHistorial(datos)
+      if (!control.signal.aborted) {
+        setHistorial(datos)
+        setErrorHistorial('')
+      }
     }).catch(fallo => {
       if (!control.signal.aborted) setErrorHistorial(String(fallo.message))
     })
     return () => control.abort()
   }, [base, paginaHistorial, seccion, seguimiento, token, version, actualizacion])
-
-  useEffect(() => {
-    setPagina(1)
-    setConsultaRevision(null)
-    setPaginaHistorial(1)
-    setBandeja(null)
-    setHistorial(null)
-    setSeleccion([])
-    setError('')
-    setAviso('')
-  }, [seccion])
 
   useEffect(() => {
     if (!token || seccion !== 'historial' || !consultaAbierta) return
@@ -779,30 +777,39 @@ export function IntegrationsPage() {
 
   return <section className="integration-inbox">
     <header className="integration-banner">
-      <div><h1>Integraciones API</h1><p>Revisa los clientes y proveedores recibidos antes de agregarlos.</p></div>
-      <button type="button" onClick={() => { setError(''); setVersion(value => value + 1); setRevisionClaves(value => value + 1) }}>Actualizar</button>
+      <div className="integration-banner-title"><span className="integration-banner-icon"><Plug aria-hidden="true" /></span>
+        <div><h1>Integraciones API</h1><p>{seccion === 'consulta'
+          ? 'Consulta datos de clientes y proveedores de otro sistema.'
+          : seccion === 'historial' ? 'Consulta los resultados de las solicitudes externas.'
+          : seccion === 'bandeja' ? 'Revisa los clientes y proveedores recibidos antes de agregarlos.'
+          : 'Gestiona las claves de acceso y consulta el historial de integraciones.'}</p></div>
+      </div>
+      <button type="button" onClick={() => { setError(''); setVersion(value => value + 1); setRevisionClaves(value => value + 1) }}>
+        <RefreshCw size={19} aria-hidden="true" />Actualizar
+      </button>
     </header>
-    <nav className="integration-section-nav" aria-label="Secciones de Integraciones API">
-      {Object.entries(seccionesIntegracion).map(([ruta, titulo]) =>
-        <Link key={ruta} to={`/home/integraciones/${ruta}`} aria-current={seccion === ruta ? 'page' : undefined}>{titulo}</Link>)}
-    </nav>
     <div className="integration-panels" hidden={seccion !== 'consulta'}>
       <form className="integration-help integration-query-form" hidden={seccion !== 'consulta'} autoComplete="off" onSubmit={e => { e.preventDefault(); void solicitar() }}>
         <h2>Consultar otra API</h2>
+        <div className="integration-query-fields">
         <label>URL del otro programa<input type="text" inputMode="url" autoComplete="off" required value={url}
           onChange={e => { setUrl(e.target.value); setClaveExterna('') }} placeholder="https://sistema.example/api/directorio" /></label>
         <label>Clave de la API externa (opcional)
-          <input type="password" autoComplete="new-password" value={claveExterna} maxLength={2048}
-            onChange={e => setClaveExterna(e.target.value)} />
-          <small>Pega la clave que te dio el otro programa, sin escribir Bearer.</small>
+          <span className="integration-query-secret">
+            <LockKeyhole size={18} aria-hidden="true" />
+            <input type="password" autoComplete="new-password" value={claveExterna} maxLength={2048}
+              onChange={e => setClaveExterna(e.target.value)} />
+          </span>
+          <small>Pega la clave sin el prefijo Bearer.</small>
         </label>
-        <details><summary>Opciones de la consulta</summary>
+        </div>
+        <details className="integration-query-options" open><summary><ChevronRight size={18} aria-hidden="true" />Opciones de la consulta</summary>
           <label>Si la API devuelve una lista sin identificar <select value={tipoConsulta} onChange={e => setTipoConsulta(e.target.value as Tipo | '')}>
             <option value="">Detectar automáticamente</option><option value="clientes">La lista contiene clientes</option><option value="proveedores">La lista contiene proveedores</option>
           </select></label>
         </details>
-        <details>
-          <summary>Formato común para otras APIs</summary>
+        <details className="integration-query-format">
+          <summary><ChevronRight size={18} aria-hidden="true" />Formato común para otras APIs</summary>
           <p>Devuelve una lista bajo <code>clientes</code> o <code>proveedores</code>. Para aplicar clientes al directorio, envía nombre, tipo y número de documento. Correo, teléfono y dirección son opcionales.</p>
           <pre>{JSON.stringify({ clientes: [{ nombre: 'Cliente de prueba', tipo_documento: 'DNI', numero_documento: '01234567' }] }, null, 2)}</pre>
           <p>Si quedan páginas, devuelve <code>paginacion.hayMas</code> y <code>paginacion.siguienteCursor</code>. Barbarito enviará ese valor en el parámetro <code>cursor</code>.</p>
@@ -812,7 +819,7 @@ export function IntegrationsPage() {
         </button></div>
       </form>
     </div>
-    <section className="integration-help integration-keys" hidden={seccion !== 'claves'} aria-labelledby="claves-local">
+    <section className="integration-help integration-keys integration-keys-panel" hidden={seccion !== 'claves'} aria-labelledby="claves-local">
       <div className="integration-toolbar">
         <h2 id="claves-local">Claves de Barbarito</h2>
         <button className="integration-primary" type="button" disabled={ocupado !== null || !localActivo || !configVigencia}
@@ -861,7 +868,7 @@ export function IntegrationsPage() {
           <tbody>{claves.map(clave => <tr key={clave.id}>
             <th scope="row">{clave.nombre}</th>
             <td><span className="integration-key-status" data-revoked={Boolean(clave.revocado_en)}>
-              {clave.revocado_en ? 'Revocada' : clave.vence_en && Date.parse(clave.vence_en) <= Date.now() ? 'Vencida' : 'Activa'}
+              {clave.revocado_en ? 'Revocada' : clave.vence_en && Date.parse(clave.vence_en) <= horaClaves ? 'Vencida' : 'Activa'}
             </span></td>
             <td>
               <div className="integration-identifier">
@@ -882,7 +889,7 @@ export function IntegrationsPage() {
                 aria-label={`Copiar URL de ${clave.nombre}`}>
                 <Copy size={16} aria-hidden="true" />Copiar URL
               </button>}
-              {!clave.revocado_en && <button type="button" disabled={ocupado !== null}
+              {!clave.revocado_en && <button className="integration-revoke" type="button" disabled={ocupado !== null}
                 onClick={() => void revocarClave(clave)} aria-label={`Revocar clave de ${clave.nombre}`}>Revocar</button>}
             </div></td>
           </tr>)}</tbody>
@@ -891,7 +898,7 @@ export function IntegrationsPage() {
       {claves.length === 0 && !errorClaves && <p>No hay claves registradas.</p>}
     </section>
     {seccion === 'consulta' && aviso && <Link to="/home/integraciones/bandeja">Ir a la bandeja de solicitudes</Link>}
-    {seguimiento && <section className="integration-help integration-keys" aria-label="Consultas externas">
+    {seguimiento && <section className="integration-help integration-keys integration-keys-panel" aria-label="Consultas externas">
       <h2>{seccion === 'bandeja' ? 'Consultas en curso y por revisar' : 'Historial de consultas externas'}</h2>
       {errorHistorial && <p role="alert">{errorHistorial}</p>}
       {!historial && !errorHistorial && <p role="status">Cargando consultas...</p>}
@@ -911,25 +918,33 @@ export function IntegrationsPage() {
             </span></td>
             <td>{item.codigo > 0 ? item.codigo : '—'}</td>
             <td className="integration-query-result">
-              <p>Intentos del trabajo {item.intentos}</p>
-              {!!item.paginas_guardadas && <p>Páginas guardadas {item.paginas_guardadas}</p>}
-              {item.reintentar_en && <p>Próximo intento {new Date(item.reintentar_en).toLocaleString('es-PE')}</p>}
               {item.mensaje && <p>{item.mensaje}</p>}
-              {Object.entries(item.resumen ?? {}).map(([clave, dato]) => <p key={clave}>
-                <strong>{tipos[clave as Tipo]}</strong> &middot; {dato.recibidos} recibidos
-                {dato.aplicacion ? <> &middot; {dato.aplicacion.insertados} agregados &middot; {dato.aplicacion.actualizados} actualizados
+              {Object.entries(item.resumen ?? {}).map(([clave, dato]) => <div key={clave}>
+                <div className="integration-query-metrics" role="group" aria-label={tipos[clave as Tipo]}>
+                  <span>{tipos[clave as Tipo]} recibidos<strong>{dato.recibidos}</strong></span>
+                  <span>{dato.aplicacion ? 'Agregados' : dato.por_comparar !== undefined ? 'Por procesar' : 'Nuevos'}
+                    <strong>{dato.aplicacion?.insertados ?? dato.por_comparar ?? dato.nuevos}</strong></span>
+                </div>
+                <p className="integration-query-meta">
+                {dato.aplicacion ? <>{dato.aplicacion.actualizados} actualizados
                   &middot; {dato.aplicacion.repetidos} ya registrados &middot; {dato.aplicacion.omitidos} omitidos al aplicar</>
-                  : dato.por_comparar !== undefined ? <> &middot; {dato.por_comparar} preparados para procesar</> : <>
-                  {' '}&middot; {dato.nuevos} nuevos
-                  {dato.cambios !== undefined && <> &middot; {dato.cambios} con cambios</>}
-                  {' '}&middot; {dato.repetidos} {dato.cambios === undefined ? 'repetidos (conteo anterior)' : 'ya registrados'}
-                </>}
-                {' '}&middot; {dato.invalidos} inválidos
+                  : dato.por_comparar === undefined && <>
+                  {dato.cambios !== undefined && <>{dato.cambios} con cambios &middot; </>}
+                  {dato.repetidos} {dato.cambios === undefined ? 'repetidos (conteo anterior)' : 'ya registrados'}
+                  </>}
+                {dato.por_comparar === undefined || dato.aplicacion ? ' · ' : ''}{dato.invalidos} inválidos
                 {!!dato.duplicados_respuesta && <> &middot; {dato.duplicados_respuesta} duplicados en la misma respuesta</>}
-              </p>)}
-              {Object.entries(item.registros).map(([estado, cantidad]) => <p key={estado}>
-                {estados[estado as Solicitud['estado']]} &middot; {cantidad}
-              </p>)}
+                </p>
+              </div>)}
+              {Object.keys(item.registros).length > 0 && <div className="integration-query-metrics">
+                {Object.entries(item.registros).map(([estado, cantidad]) => <span key={estado} data-state={estado}>
+                  {estados[estado as Solicitud['estado']]}<strong>{cantidad}</strong>
+                </span>)}
+              </div>}
+              <p className="integration-query-meta">{item.intentos} {item.intentos === 1 ? 'intento' : 'intentos'}
+                {!!item.paginas_guardadas && <> &middot; {item.paginas_guardadas} {item.paginas_guardadas === 1 ? 'página guardada' : 'páginas guardadas'}</>}
+              </p>
+              {item.reintentar_en && <p>Próximo intento {new Date(item.reintentar_en).toLocaleString('es-PE')}</p>}
               {item.errores.length > 0 && <details>
                 <summary>Ver filas inválidas</summary>
                 <ul className="integration-error-list">{item.errores.map(fallo =>

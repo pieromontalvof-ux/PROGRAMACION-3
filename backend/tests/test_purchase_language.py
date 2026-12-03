@@ -1,9 +1,10 @@
 import json
 import unittest
-from datetime import date
+from datetime import datetime, timedelta
 from unittest.mock import patch
 import test_purchase_review as fixtures
 from app.multiagente.agents.orchestrator import purchase_flow as flow
+from app.core.calendario import ZONA_HORARIA_LIMA
 
 
 def decision(**changes):
@@ -79,13 +80,14 @@ class PurchaseLanguageTests(unittest.TestCase):
         self.assertEqual(flow.load(result['flujo_compra'])['margen'],flow.load(first['flujo_compra'])['margen'])
 
     def test_changing_date_preserves_chosen_general_and_extra(self):
+        delivery = (datetime.now(ZONA_HORARIA_LIMA).date() + timedelta(days=3)).isoformat()
         first,_,_,_=self.review()
         saved=flow.load(first['flujo_compra']);saved['margen']='10'
         saved['adicional_receta']={'general':'10','extra':'20','terms':['pisco','sour']}
         execute=flow.handle
-        with self.model(decision(hasta='2026-11-28')), patch.object(flow,'handle',return_value={'respuesta':'Nueva fecha'}) as native:
+        with self.model(decision(hasta=delivery)), patch.object(flow,'handle',return_value={'respuesta':'Nueva fecha'}) as native:
             execute({},'que dure hasta el veintiocho',token=flow.serializer().dumps(saved),interpret=True)
-        self.assertEqual(native.call_args.args[1],'hasta el 2026-11-28')
+        self.assertEqual(native.call_args.args[1], f'hasta el {delivery}')
         next_state=flow.load(native.call_args.args[4])
         self.assertEqual(next_state['margen'],'10')
         self.assertEqual(next_state['adicional_receta']['extra'],'20')
@@ -145,12 +147,13 @@ class PurchaseLanguageTests(unittest.TestCase):
         self.assertEqual(prepare.call_args.args[1]['general'],'10')
 
     def test_pending_extra_does_not_discard_date_in_same_message(self):
+        delivery = (datetime.now(ZONA_HORARIA_LIMA).date() + timedelta(days=3)).isoformat()
         first,_,_,_=self.review()
-        with self.model(decision(accion='ACLARAR',porcentaje_general=10,bebida='Pisco Sour',hasta='2026-11-28')):
+        with self.model(decision(accion='ACLARAR',porcentaje_general=10,bebida='Pisco Sour',hasta=delivery)):
             partial=flow.handle({},'diez general, un extra al sour, hasta el 28',token=first['flujo_compra'],interpret=True)
-        self.assertEqual(flow.load(partial['flujo_compra'])['plazo_pendiente_revision'],'2026-11-28')
+        self.assertEqual(flow.load(partial['flujo_compra'])['plazo_pendiente_revision'], delivery)
         execute=flow.handle
         with self.model(decision(porcentaje_adicional=15)), patch.object(flow,'handle',return_value={}) as native:
             execute({},'quince',token=partial['flujo_compra'],interpret=True)
-        self.assertEqual(native.call_args.args[1],'hasta el 2026-11-28')
+        self.assertEqual(native.call_args.args[1], f'hasta el {delivery}')
         self.assertEqual(flow.load(native.call_args.args[4])['adicional_receta']['extra'],'15')

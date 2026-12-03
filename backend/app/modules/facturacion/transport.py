@@ -4,6 +4,7 @@ import os
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
+from app.core.config import Config
 
 
 class ApiError(Exception):
@@ -39,7 +40,7 @@ def call(path, payload=None, operation=None, binary=False):
         headers['Content-Type'] = 'application/json'
     request = Request(base+'/api/barbarito/'+path, data=None if payload is None else json.dumps(payload).encode(), headers=headers)
     try:
-        with build_opener(NoRedirect()).open(request, timeout=20) as response:
+        with build_opener(NoRedirect()).open(request, timeout=Config.FACT_API_HTTP_TIMEOUT_SEGUNDOS) as response:
             limit = 10*1024*1024 if binary else 1024*1024
             data = response.read(limit+1)
             if len(data)>limit:

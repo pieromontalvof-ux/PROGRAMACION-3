@@ -1,12 +1,14 @@
 """Durable token accounting; separate transactions never commit business changes."""
 import json
-from datetime import datetime, timezone, timedelta
-from uuid import uuid4
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 from contextlib import contextmanager
 from contextvars import ContextVar
 from flask import has_request_context, has_app_context
 from flask_jwt_extended import get_jwt, get_jwt_identity
-from sqlalchemy import text
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.core.extensions import db
 
 _principal = ContextVar('ia_quota_principal', default=None)
@@ -36,8 +38,7 @@ def accounting_scope(scope):
 
 
 def periods(now=None):
-    # Peru uses UTC-05 without seasonal changes; also works on Windows without tzdata.
-    day = (now or datetime.now(timezone.utc)).astimezone(timezone(timedelta(hours=-5))).date()
+    day = (now or datetime.now(timezone.utc)).astimezone(ZONA_HORARIA_LIMA).date()
     return day, day.replace(day=1)
 
 
@@ -60,16 +61,16 @@ def reservation_size(body):
 
 
 def lock(connection):
-    connection.execute(text('SELECT pg_advisory_xact_lock(20261124, 17)'))
+    connection.execute(select(func.public.ia_cuota_bloquear()))
 
 
 def ready(connection):
-    return connection.execute(text("SELECT to_regclass('public.ia_cuota_config')")).scalar() is not None
+    return connection.execute(select(func.to_regprocedure("public.ia_cuota_configuracion()"))).scalar() is not None
 
 
 def is_enabled():
     with db.engine.connect() as connection:
-        return bool(connection.execute(text('SELECT consultas_habilitadas FROM public.ia_cuota_config WHERE id=1')).scalar_one())
+        return bool(connection.scalar(select(func.public.ia_cuota_configuracion()))['consultas_habilitadas'])
 
 
 def ensure_enabled():
@@ -79,7 +80,7 @@ def ensure_enabled():
     with db.engine.connect() as connection:
         if not ready(connection):
             raise AssistantError('Falta aplicar la migración de límites de IA.', 503)
-        enabled = connection.execute(text('SELECT consultas_habilitadas FROM public.ia_cuota_config WHERE id=1')).scalar_one()
+        enabled = connection.scalar(select(func.public.ia_cuota_configuracion()))['consultas_habilitadas']
         if not enabled:
             raise AssistantError('El asistente está desactivado por el administrador.', 503)
 
@@ -90,11 +91,15 @@ def set_enabled(enabled, administrator):
         raise AssistantError('Selecciona un estado válido para el asistente.', 400)
     with db.engine.begin() as connection:
         lock(connection)
-        old = connection.execute(text('SELECT consultas_habilitadas FROM public.ia_cuota_config WHERE id=1')).scalar_one()
-        connection.execute(text('UPDATE public.ia_cuota_config SET consultas_habilitadas=:enabled,actualizado_por=:admin,actualizado_en=now() WHERE id=1'), {'enabled': enabled, 'admin': administrator})
-        connection.execute(text('''INSERT INTO public.ia_cuota_auditoria(administrador,anterior,nuevo)
-          VALUES(:admin,CAST(:old AS jsonb),CAST(:new AS jsonb))'''),
-          {'admin': administrator, 'old': json.dumps({'consultas_habilitadas': old}), 'new': json.dumps({'consultas_habilitadas': enabled})})
+        old = connection.scalar(select(func.public.ia_cuota_configuracion()))['consultas_habilitadas']
+        connection.execute(select(func.public.ia_cuota_habilitar(enabled, administrator)))
+        auditar(connection, administrator, None, {'consultas_habilitadas': old}, {'consultas_habilitadas': enabled})
+
+
+def auditar(connection, administrator, user, anterior, nuevo):
+    connection.execute(select(func.public.ia_cuota_auditar(
+        administrator, user, cast(anterior, JSONB), cast(nuevo, JSONB),
+    )))
 
 
 def reserve(body):
@@ -112,16 +117,12 @@ def reserve(body):
         if not ready(connection):
             raise AssistantError('Falta aplicar la migración de límites de IA. Contacta al administrador.', 503)
         lock(connection)
-        config = connection.execute(text('SELECT * FROM public.ia_cuota_config WHERE id=1')).mappings().one()
+        config = connection.scalar(select(func.public.ia_cuota_configuracion()))
         if not config['consultas_habilitadas']:
             raise AssistantError('El asistente está desactivado por el administrador.', 503)
-        custom = connection.execute(text('SELECT * FROM public.ia_cuota_usuario WHERE id_usuario=:u'), {'u': user}).mappings().first()
+        custom = connection.scalar(select(func.public.ia_cuota_personal(user)))
         limits = custom or config
-        usage = connection.execute(text('''SELECT
-          COALESCE(sum(total) FILTER(WHERE dia=:d AND id_usuario=:u),0) ud,
-          COALESCE(sum(total) FILTER(WHERE id_usuario=:u),0) um,
-          COALESCE(sum(total) FILTER(WHERE dia=:d),0) gd, COALESCE(sum(total),0) gm
-          FROM public.ia_consumo WHERE mes=:m'''), {'u': user, 'd': day, 'm': month}).mappings().one()
+        usage = connection.scalar(select(func.public.ia_cuota_consumo(user, day, month)))
         if config['activo']:
             # Byte bound is valid for textual BPE input. Media need a separate counter.
             if any(marker in body for marker in (b'input_image', b'input_file', b'input_audio')):
@@ -135,13 +136,12 @@ def reserve(body):
                     (config['global_mensual'], usage['gm'], 'mensual general')):
                 if exceeds(limit, used, amount):
                     raise AssistantError(f'No hay saldo suficiente en el límite {label} para reservar esta llamada. Contacta al administrador.', 429)
-        identity = str(uuid4())
-        connection.execute(text('''INSERT INTO public.ia_consumo
-          (id,id_usuario,id_perfil,id_local,dia,mes,modelo,reservado,total,estado)
-          VALUES(:id,:u,:p,:l,:d,:m,:model,:n,:n,'RESERVADO')'''),
-          {'id': identity, 'u': user, 'p': scope['perfil'], 'l': scope['local'],
-           'd': day, 'm': month, 'model': str(payload.get('model', ''))[:150], 'n': amount})
-        return identity
+        identity = uuid4()
+        connection.execute(select(func.public.ia_cuota_reservar(
+            identity, user, scope['perfil'], scope['local'], day, month,
+            str(payload.get('model', ''))[:150], amount,
+        )))
+        return str(identity)
 
 
 def settle(identity, data=None, released=False):
@@ -152,11 +152,10 @@ def settle(identity, data=None, released=False):
     confirmed = all(type(v) is int and v >= 0 for v in (incoming, outgoing))
     state = 'LIBERADO' if released else 'CONFIRMADO' if confirmed else 'INCIERTO'
     with db.engine.begin() as connection:
-        connection.execute(text('''UPDATE public.ia_consumo SET estado=:s,
-          entrada=:i,salida=:o,total=CASE WHEN :released THEN 0 WHEN :confirmed THEN :t ELSE reservado END,
-          terminado_en=now() WHERE id=:id AND estado='RESERVADO' '''),
-          {'s': state, 'i': incoming if confirmed else None, 'o': outgoing if confirmed else None,
-           'released': released, 'confirmed': confirmed, 't': incoming + outgoing if confirmed else 0, 'id': identity})
+        total = 0 if released else incoming + outgoing if confirmed else None
+        connection.execute(select(func.public.ia_cuota_liquidar(
+            UUID(str(identity)), state, incoming if confirmed else None, outgoing if confirmed else None, total,
+        )))
 
 
 def report():
@@ -165,28 +164,16 @@ def report():
     with db.engine.connect() as connection:
         if not ready(connection):
             raise AssistantError('Falta aplicar 20261124_ai_quotas.sql.', 503)
-        config = dict(connection.execute(text('SELECT activo,diario,mensual,global_diario,global_mensual,consultas_habilitadas FROM public.ia_cuota_config WHERE id=1')).mappings().one())
-        users = connection.execute(text('''SELECT u.id_usuario,
-          concat_ws(' ',u.nombres,u.apellido_paterno,u.apellido_materno) nombre,
-          u.correo_electronico correo, q.id_usuario IS NOT NULL personalizado,
-          CASE WHEN q.id_usuario IS NULL THEN c.diario ELSE q.diario END diario,
-          CASE WHEN q.id_usuario IS NULL THEN c.mensual ELSE q.mensual END mensual,
-          COALESCE(sum(x.total) FILTER(WHERE x.dia=:d),0) consumo_diario,
-          COALESCE(sum(x.total),0) consumo_mensual,
-          COALESCE(sum(x.total) FILTER(WHERE x.estado IN ('RESERVADO','INCIERTO')),0) pendiente
-          FROM public.usuario u CROSS JOIN public.ia_cuota_config c
-          LEFT JOIN public.ia_cuota_usuario q ON q.id_usuario=u.id_usuario
-          LEFT JOIN public.ia_consumo x ON x.id_usuario=u.id_usuario AND x.mes=:m
-          WHERE c.id=1 GROUP BY u.id_usuario,q.id_usuario,c.id ORDER BY nombre'''), {'d': day, 'm': month}).mappings().all()
-        rows = [dict(r) for r in users]
-        roles = [dict(r) for r in connection.execute(text('SELECT id_perfil AS id,nombre FROM public.perfiles WHERE estado_registro=1 ORDER BY nombre')).mappings()]
-        locations = [dict(r) for r in connection.execute(text('SELECT id_local AS id,nombre FROM public.local WHERE estado_registro=1 ORDER BY nombre')).mappings()]
-        role_assignments = connection.execute(text('''SELECT up.id_usuario,p.id_perfil AS id,p.nombre
-          FROM public.usuario_perfiles up JOIN public.perfiles p USING(id_perfil)
-          WHERE up.estado_registro=1 AND p.estado_registro=1 ORDER BY p.nombre''')).mappings().all()
-        local_assignments = connection.execute(text('''SELECT ul.id_usuario,l.id_local AS id,l.nombre
-          FROM public.usuario_local ul JOIN public.local l USING(id_local)
-          WHERE ul.estado_registro=1 AND l.estado_registro=1 ORDER BY l.nombre''')).mappings().all()
+        valores = connection.scalar(select(func.public.ia_cuota_configuracion()))
+        campos = ('activo', 'diario', 'mensual', 'global_diario', 'global_mensual', 'consultas_habilitadas')
+        config = {campo: valores[campo] for campo in campos}
+        rows = connection.scalar(select(func.public.ia_cuota_usuarios(day, month)))
+        roles = connection.scalar(select(func.public.ia_cuota_roles()))
+        locations = connection.scalar(select(func.public.ia_cuota_locales()))
+        role_assignments = connection.scalar(select(func.public.ia_cuota_asignaciones_rol()))
+        local_assignments = connection.scalar(select(func.public.ia_cuota_asignaciones_local()))
+        perfiles_globales = {rol['id'] for rol in roles
+                            if connection.scalar(select(func.public.perfil_tiene_capacidad(rol['id'], 'administrar_globalmente')))}
         by_role, by_local = {}, {}
         for assigned in role_assignments:
             by_role.setdefault(assigned['id_usuario'], []).append({'id': assigned['id'], 'nombre': assigned['nombre']})
@@ -195,7 +182,7 @@ def report():
         # PostgreSQL SUM(bigint) is numeric/Decimal; Flask would serialize it as text.
         for row in rows:
             row['roles'] = by_role.get(row['id_usuario'], [])
-            row['locales'] = locations if any(role['id'] == 1 for role in row['roles']) else by_local.get(row['id_usuario'], [])
+            row['locales'] = locations if any(role['id'] in perfiles_globales for role in row['roles']) else by_local.get(row['id_usuario'], [])
             for field in ('consumo_diario', 'consumo_mensual', 'pendiente'):
                 row[field] = int(row[field])
         return {'configuracion': config, 'usuarios': rows, 'roles': roles, 'locales': locations, 'dia': day.isoformat(), 'mes': month.isoformat()}
@@ -216,20 +203,20 @@ def save(data, administrator, user=None):
         if not ready(connection):
             raise AssistantError('Falta aplicar la migración de límites.', 503)
         lock(connection)
-        table = 'ia_cuota_usuario' if user else 'ia_cuota_config'
-        key = 'id_usuario' if user else 'id'
-        identity = user or 1
-        if user and not connection.execute(text('SELECT 1 FROM public.usuario WHERE id_usuario=:id'), {'id': user}).scalar():
-            raise AssistantError('Usuario no encontrado.', 404)
-        previous = connection.execute(text(f'SELECT * FROM public.{table} WHERE {key}=:id'), {'id': identity}).mappings().first()
-        connection.execute(text(f'''INSERT INTO public.{table} ({key},{','.join(values)},actualizado_por)
-          VALUES (:id,{','.join(':'+k for k in values)},:admin)
-          ON CONFLICT ({key}) DO UPDATE SET {','.join(k+'=EXCLUDED.'+k for k in values)},
-          actualizado_por=:admin,actualizado_en=now()'''), {**values, 'id': identity, 'admin': administrator})
-        old = {k: previous[k] for k in values} if previous else {}
-        connection.execute(text('''INSERT INTO public.ia_cuota_auditoria(administrador,id_usuario,anterior,nuevo)
-          VALUES(:a,:u,CAST(:old AS jsonb),CAST(:new AS jsonb))'''),
-          {'a': administrator, 'u': user, 'old': json.dumps(old), 'new': json.dumps(values)})
+        if user:
+            if not connection.scalar(select(func.public.ia_cuota_usuario_existe(user))):
+                raise AssistantError('Usuario no encontrado.', 404)
+            previous = connection.scalar(select(func.public.ia_cuota_personal(user)))
+            connection.execute(select(func.public.ia_cuota_guardar_personal(
+                user, values['diario'], values['mensual'], administrator,
+            )))
+        else:
+            previous = connection.scalar(select(func.public.ia_cuota_configuracion()))
+            connection.execute(select(func.public.ia_cuota_guardar_global(
+                values['diario'], values['mensual'], values['global_diario'], values['global_mensual'],
+                values['activo'], administrator,
+            )))
+        auditar(connection, administrator, user, {k: previous[k] for k in values} if previous else {}, values)
 
 
 def inherit(user, administrator):
@@ -238,8 +225,6 @@ def inherit(user, administrator):
         if not ready(connection):
             raise AssistantError('Falta aplicar la migración de límites.', 503)
         lock(connection)
-        old = connection.execute(text('DELETE FROM public.ia_cuota_usuario WHERE id_usuario=:u RETURNING diario,mensual'), {'u': user}).mappings().first()
+        old = connection.scalar(select(func.public.ia_cuota_heredar(user)))
         if old:
-            connection.execute(text('''INSERT INTO public.ia_cuota_auditoria(administrador,id_usuario,anterior,nuevo)
-              VALUES(:a,:u,CAST(:old AS jsonb),'{}'::jsonb)'''),
-              {'a': administrator, 'u': user, 'old': json.dumps(dict(old))})
+            auditar(connection, administrator, user, old, {})

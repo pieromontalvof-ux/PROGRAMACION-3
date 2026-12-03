@@ -74,7 +74,7 @@ class SubproductEditorTests(unittest.TestCase):
         result,status=guardar_subproducto(1,self.data)
         self.assertEqual(status,201)
         self.assertEqual(guardar_subproducto(1,{**self.data,'unidad':'L'},result['id_subproducto'])[1],400)
-        self.assertEqual(db.session.execute(text('SELECT unidad FROM subproducto')).scalar(),'Kg')
+        self.assertEqual(db.session.execute(text('SELECT unidad FROM subproducto')).scalar(),'KGM')
 
     def test_duplicate_name_and_missing_record(self):
         self.assertEqual(guardar_subproducto(1,self.data)[1],201)

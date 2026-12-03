@@ -2,7 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
-from sqlalchemy import JSON, column, insert, table, text
+from sqlalchemy import JSON, column, insert, table
 from app.core.extensions import db
 from . import drafts, tools
 from .provider import AssistantError
@@ -82,7 +82,7 @@ def adjust(session, identity, quantities):
     scope = drafts.scope()
     db.session.execute(insert(storage).values(id=new_id, id_usuario=scope['usuario'],
         id_perfil=scope['perfil'], id_local=scope['local'], plan=plan))
-    db.session.execute(text("UPDATE asistente_ia_borrador SET estado='CANCELADO' WHERE id=:id"), {'id': identity})
+    drafts.marcar_estado(identity, 'CANCELADO')
     db.session.commit()
     return {'respuesta':'Cantidades actualizadas. Revisa la propuesta y confirma con Realizar.',
             'borrador':{'id_borrador':new_id, 'vista':_public(view), **_public(plan)}, 'consultas':[]}

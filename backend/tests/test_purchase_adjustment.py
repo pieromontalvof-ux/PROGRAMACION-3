@@ -40,6 +40,7 @@ class PurchaseAdjustmentTests(unittest.TestCase):
         self.products={'productos':[{'id_producto':7,'presentacion':2.5,'unidad':'KGM'}, {'id_producto':8,'presentacion':3,'unidad':'LTR'}]}
         for target,kwargs in [('app.multiagente.api.routes.obtener_sesion_actual',{'side_effect':lambda *_:(self.menu,200)}),
                               ('app.multiagente.api.drafts.load',{'side_effect':self.load}),
+                              ('app.multiagente.api.drafts.marcar_estado',{'side_effect':self.mark_state}),
                               ('app.multiagente.api.tools.native',{'side_effect':lambda *_:deepcopy(self.products)}),
                               ('app.multiagente.api.tools.execute',{'side_effect':AssertionError('Must never create order')})]:
             p=patch(target,**kwargs); p.start(); self.addCleanup(p.stop)
@@ -55,6 +56,10 @@ class PurchaseAdjustmentTests(unittest.TestCase):
     def post(self,changes=None,headers=None):
         return self.client.post('/api/asistente-ia/compras/ajustar',headers=headers or self.headers,json={
             'id_borrador':IDENTITY,'cantidades':changes if changes is not None else [{'id_producto':7,'presentaciones':5}]})
+
+    def mark_state(self, identity, state):
+        db.session.execute(text('UPDATE asistente_ia_borrador SET estado=:state WHERE id=:id'),
+                           {'state': state, 'id': identity})
 
     def states(self):
         return db.session.execute(text('SELECT estado FROM asistente_ia_borrador ORDER BY estado')).scalars().all()

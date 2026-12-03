@@ -1,6 +1,7 @@
 """Acciones de responsable: reautenticacion, traslado, reasignacion y anulacion."""
 import re
 from datetime import timedelta
+from app.core.config import Config
 from flask import Blueprint,jsonify,request
 from flask_jwt_extended import jwt_required,create_access_token,decode_token
 from sqlalchemy import bindparam, func, select
@@ -42,7 +43,7 @@ def autorizar():
   db.session.commit()
   raise Unauthorized('PIN incorrecto o bloqueado temporalmente')
  db.session.execute(select(func.public.salon_reiniciar_pin(bindparam('id'))),{'id':s['id_usuario']})
- token=create_access_token(identity=str(s['id_usuario']),expires_delta=timedelta(minutes=2),additional_claims={
+ token=create_access_token(identity=str(s['id_usuario']),expires_delta=timedelta(seconds=Config.SALON_AUTORIZACION_SEGUNDOS),additional_claims={
   'tipo_token':'salon_autorizacion','accion':accion,'id_local':s['id_local'],'pin_version':fila['version'],'pin_actualizado':fila['actualizado_en'].isoformat()})
  db.session.commit();return jsonify(autorizacion=token)
 

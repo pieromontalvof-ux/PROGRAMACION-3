@@ -1,8 +1,9 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import func, select
 
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.core.extensions import db
 from app.modules.auditoria.service import registrar_actividad
 from app.modules.inventarios.repository import (
@@ -32,10 +33,6 @@ from app.modules.inventarios.repository import (
     crear_cabecera_correccion,
     crear_detalle_correccion,
     listar_historial_correcciones,
-)
-
-ZONA_HORARIA_LIMA = timezone(
-    timedelta(hours=-5)
 )
 
 def hora_limite_borrador():

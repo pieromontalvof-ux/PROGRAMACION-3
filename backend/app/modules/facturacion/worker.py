@@ -1,5 +1,5 @@
 """One worker may be replicated. PostgreSQL leases fence late responses."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 import hashlib
 import logging
 import os
@@ -9,6 +9,7 @@ import re
 from time import perf_counter
 from uuid import UUID, uuid4
 from xml.etree import ElementTree as XML
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.core.extensions import db
 from . import repository as repo
 from .policy import outcome, next_retry
@@ -26,7 +27,7 @@ def carpeta_documentos(fecha, local, categoria, nombre_local=None):
 
 
 def fecha_local(moment=None):
-    lima = timezone(timedelta(hours=-5))
+    lima = ZONA_HORARIA_LIMA
     if moment is None:
         moment = datetime.now(lima)
     return moment.astimezone(lima).date() if moment.tzinfo else moment.date()

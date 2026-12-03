@@ -6,11 +6,20 @@ import type { GrupoPromocion, Linea, Opcion, Pedido, Producto, Promocion, Selecc
 import './SalonPage.css'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import {Beer, BottleWine, Plus, ReceiptText, Search, Sparkles, Utensils, Wine} from 'lucide-react'
 import './SalonOrderPage.css'
 
 const dinero=(valor:number) => new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN'}).format(valor)
 const firma=(opciones:Opcion[]) => opciones.map(o => o.id).sort((a,b) => a-b).join(',')
 const nombreSalsa=(nombre:string) => nombre.replace(/^Salsa\s+/i,'')
+
+function iconoProducto(categoria:string){
+  const nombre=categoria.toLocaleLowerCase()
+  if(nombre.includes('barril'))return Beer
+  if(nombre.includes('botella'))return BottleWine
+  if(nombre.includes('cóctel')||nombre.includes('coctel'))return Wine
+  return Utensils
+}
 function resumenReposiciones(barra:Linea,lineas:Linea[]) {
   const identidad=barra.ids_lineas?.[0]
   if(!identidad)return ''
@@ -173,29 +182,56 @@ export function SalonOrderPage() {
     finally {enProceso.current=false;setOcupado(false)}
   }
   const grupoSalsaCompleto=(seleccionPromo:SeleccionBorrador) => !seleccionPromo.grupo || seleccionPromo.opciones.length<=seleccionPromo.grupo.maximo
+  const unidadesPendientes=pendientes.reduce((suma,l)=>suma+(l.id_promocion?1:l.cantidad),0)
+  const etiquetaBusqueda=vista==='promociones'?'Buscar promoción':'Buscar producto'
+  const accionesCarta=<footer className="order-catalog-actions">
+    <button disabled={ocupado} onClick={()=>void cancelar()}>Cancelar</button>
+    {[2,3].includes(sesion?.perfil??0)&&<button className="salon-delete" disabled={ocupado||!lineaSeleccionada?.enviada} onClick={()=>setEliminando(true)}>Eliminar</button>}
+    <button disabled={!editable} onClick={borrar}>Borrar</button>
+    <button disabled={!editable} onClick={()=>{setComentario(lineaSeleccionada!.comentario);setComentando(true)}}>Añadir comentario</button>
+    <button className="salon-exit" disabled={ocupado} onClick={()=>{setCambios(false);sessionStorage.removeItem('salon_token');navigate('/login',{replace:true})}}>Salir</button>
+  </footer>
 
   return <main className="salon-order">
     <header><h1>Salón {sesion?.local} · {mesa}</h1><span>{sesion?.usuario}</span></header>
     {error && <div className="order-alert" role="alert"><p>{error}</p><button onClick={() => window.location.reload()}>Volver a cargar</button></div>}
     {mensaje && <p role="status" className="order-message">{mensaje}</p>}
-    {!pedido ? !error && <p role="status">Cargando pedido…</p> : <div className="order-workspace">
-      <section className="order-catalog"><h2>Carta</h2>
-        <nav aria-label="Sección del catálogo">
+    {!pedido ? <>{!error&&<p role="status">Cargando pedido…</p>}{accionesCarta}</> : <div className="order-workspace">
+      <section className="order-catalog" aria-labelledby="order-catalog-title"><h2 className="order-panel-title" id="order-catalog-title">Carta</h2>
+        <div className="order-catalog-controls">
+        <div className="order-catalog-toolbar"><nav aria-label="Sección del catálogo">
           <button aria-pressed={vista==='carta'} onClick={() => {setVista('carta');setBuscar('')}}>Carta</button>
           <button aria-pressed={vista==='promociones'} onClick={() => {setVista('promociones');setCategoria(null);setBuscar('')}}>Promociones</button>
         </nav>
+        <label className="order-search"><Search aria-hidden="true"/><input type="search" aria-label={etiquetaBusqueda} placeholder={etiquetaBusqueda} value={buscar} onChange={e => setBuscar(e.target.value)} /></label>
+        </div>
         {vista==='carta' && <nav aria-label="Categorías de carta"><button aria-pressed={categoria===null} onClick={() => setCategoria(null)}>Todas</button>
           {categorias.map(([id,nombre]) => <button key={id} aria-pressed={categoria===id} onClick={() => setCategoria(id)}>{nombre}</button>)}</nav>}
-        <label className="order-search">Buscar {vista==='promociones' ? 'promoción':'producto'}<input type="search" placeholder="Escribe el nombre" value={buscar} onChange={e => setBuscar(e.target.value)} /></label>
-        {vista==='carta' ? <div className="order-products">{filtrados.map(p => <button key={p.id} disabled={ocupado || !pedido.puede_editar} onClick={() => tocar(p)}><strong>{p.nombre}</strong><span>{dinero(p.precio)}</span></button>)}</div> :
+        </div>
+        <div className="order-catalog-scroll">
+        {vista==='carta' ? <div className="order-products">{filtrados.map(p => {
+          const Icono=iconoProducto(p.categoria)
+          return <button key={p.id} disabled={ocupado || !pedido.puede_editar} onClick={() => tocar(p)}>
+            <span className="order-product-name"><Icono aria-hidden="true"/><strong>{p.nombre}</strong></span>
+            <span className="order-product-price">{dinero(p.precio)}<span className="order-product-add"><Plus aria-hidden="true"/></span></span>
+          </button>
+        })}</div> :
           <div className="order-products">{promocionesFiltradas.map(p => <button key={p.id} disabled={ocupado || !pedido.puede_editar} onClick={() => agregarPromo(p)}>
-            <strong>{p.nombre}</strong><span>{dinero(p.precio)} · por persona</span></button>)}</div>}
+            <span className="order-product-name"><Sparkles aria-hidden="true"/><strong>{p.nombre}</strong></span>
+            <span className="order-product-price">{dinero(p.precio)} · por persona<span className="order-product-add"><Plus aria-hidden="true"/></span></span></button>)}</div>}
         {vista==='carta' && !filtrados.length && <p>No se encontraron artículos disponibles.</p>}
         {vista==='promociones' && !promocionesFiltradas.length && <p>No hay promociones activas disponibles.</p>}
+        </div>
+        {accionesCarta}
       </section>
-      <aside className="order-cart"><h2>Pedido · {mesa}</h2><p>{pendientes.reduce((total,l) => total+(l.id_promocion ? 1:l.cantidad),0)} unidades por enviar</p>
+      <aside className="order-cart" aria-labelledby="order-cart-title">
+        <h2 className="order-panel-title" id="order-cart-title">Pedido · {mesa}</h2>
+        <p className="order-pending-count" aria-live="polite">{unidadesPendientes} {unidadesPendientes===1?'unidad':'unidades'} por enviar</p>
         <div className="order-lines" role="group" aria-label="Productos del pedido">
-          {!lineas.length && <p>Toca un artículo o una promoción para agregarlo.</p>}
+          {!lineas.some(l=>!l.id_barra_libre) && <div className="order-empty">
+            <ReceiptText aria-hidden="true"/><strong>Todavía no hay productos</strong>
+            <p>Toca un producto de la carta para agregarlo.</p>
+          </div>}
           {lineas.map((l,i) => {
             if(l.id_barra_libre)return null
             const resumen=resumenReposiciones(l,lineas)
@@ -219,19 +255,14 @@ export function SalonOrderPage() {
         </div>
         {lineaSeleccionada?.enviada && <small>Producto enviado. Solo gerente o supervisor puede eliminarlo con su PIN.</small>}
         <div className="order-total"><strong>Total mesa</strong><strong>{dinero(total)}</strong></div>
-      </aside>
-    </div>}
-    <footer className="salon-actionbar">
-      <button disabled={ocupado} onClick={()=>void cancelar()}>Cancelar</button>
-      {[2,3].includes(sesion?.perfil??0)&&<button className="salon-delete" disabled={ocupado||!lineaSeleccionada?.enviada} onClick={()=>setEliminando(true)}>Eliminar</button>}
-      <button disabled={!editable} onClick={borrar}>Borrar</button>
-      <button disabled={!editable} onClick={()=>{setComentario(lineaSeleccionada!.comentario);setComentando(true)}}>Añadir comentario</button>
-      <button className="salon-exit" disabled={ocupado} onClick={()=>{setCambios(false);sessionStorage.removeItem('salon_token');navigate('/login',{replace:true})}}>Salir</button>
+        <footer className="order-cart-actions">
       <button className="salon-send" disabled={ocupado||!pendientes.length||!pedido?.puede_editar} onClick={()=>void enviar()}>{ocupado?'Procesando...':'Enviar'}</button>
       <button className="salon-pay" disabled={ocupado||!lineas.some(l=>l.enviada)||pendientes.length>0||pedido?.id_borrador!=null}
         title={pendientes.length ? 'Envía o borra los productos pendientes antes de pagar' : 'Pagar la cuenta'}
         onClick={()=>navigate(`/salon/mesa/${mesa}/pagar`)}>Pagar</button>
-    </footer>
+        </footer>
+      </aside>
+    </div>}
     {eliminando&&<SalonPinDialog accion="eliminar" onCancel={()=>setEliminando(false)} onAuthorized={autorizacion=>{
       setEliminando(false);setOcupado(true);enProceso.current=true;setError('')
       eliminarLineasPedido(mesa, autorizacion, lineaSeleccionada?.ids_lineas).then(d=>{

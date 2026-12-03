@@ -10,6 +10,13 @@ clientes_bp=Blueprint('clientes',__name__)
 salon_clientes_bp=Blueprint('salon_clientes',__name__)
 
 
+@clientes_bp.after_request
+@salon_clientes_bp.after_request
+def evitar_cache_clientes(respuesta):
+    respuesta.headers['Cache-Control'] = 'no-store'
+    return respuesta
+
+
 def acceso(func):
     @wraps(func)
     def wrapper(*args,**kwargs):
@@ -59,9 +66,7 @@ def consultar_documento(local):
     from .identity import consultar
     data=request.get_json(silent=True) or {}
     if not isinstance(data,dict):raise BadRequest('Datos de consulta invalidos')
-    response=jsonify(consultar(data.get('tipo_documento'),data.get('numero_documento')))
-    response.headers['Cache-Control']='no-store'
-    return response
+    return jsonify(consultar(data.get('tipo_documento'),data.get('numero_documento')))
 
 
 @clientes_bp.get('/<uuid:id_cliente>')

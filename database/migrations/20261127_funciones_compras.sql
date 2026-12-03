@@ -137,14 +137,14 @@ WITH recibido_por_producto AS (
                 um.apellido_paterno,
                 um.apellido_materno
             )), '') AS modificado_por
-        FROM (SELECT * FROM orden_compra WHERE id_local=p_id_local_actual) oc
+        FROM orden_compra oc
         JOIN usuario u
             ON u.id_usuario = oc.usuario_registro
         LEFT JOIN usuario um
             ON um.id_usuario = oc.usuario_modificacion
         LEFT JOIN avance_por_orden apo
             ON apo.id_orden_compra = oc.id_orden_compra
-        WHERE (
+        WHERE oc.id_local = p_id_local_actual AND (
             CAST(p_fecha_desde AS DATE) IS NULL
             OR oc.fecha_registro >= CAST(p_fecha_desde AS DATE)
         )
@@ -214,8 +214,8 @@ SELECT
             estado_orden_compra,
             fecha_registro,
             motivo_cierre
-        FROM (SELECT * FROM orden_compra WHERE id_local=p_id_local_actual) orden_compra
-        WHERE id_orden_compra = p_id_orden
+        FROM orden_compra
+        WHERE id_local = p_id_local_actual AND id_orden_compra = p_id_orden
 $$;
 
 CREATE OR REPLACE FUNCTION public.compras_obtener_orden_historial_bloqueada(p_id_local_actual integer, p_id_orden integer)
@@ -228,8 +228,8 @@ SELECT
             estado_orden_compra,
             fecha_registro,
             motivo_cierre
-        FROM (SELECT * FROM orden_compra WHERE id_local=p_id_local_actual) orden_compra
-        WHERE id_orden_compra = p_id_orden FOR UPDATE
+        FROM orden_compra
+        WHERE id_local = p_id_local_actual AND id_orden_compra = p_id_orden FOR UPDATE
 $$;
 
 CREATE OR REPLACE FUNCTION public.compras_obtener_total_recibido_orden(p_id_local_actual integer, p_id_orden integer)

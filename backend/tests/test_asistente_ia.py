@@ -59,7 +59,7 @@ class AssistantIntegrationTests(unittest.TestCase):
 
     def test_prepare_does_not_write_and_execute_once_with_native_audit(self):
         r = self.prepare(); self.assertEqual(r.status_code, 200, r.json)
-        self.assertEqual(r.json['agente'], 'carta_recetas')
+        self.assertEqual(r.json['agente'], 'menajes')
         identity = r.json['borrador']['id_borrador']
         self.assertEqual(db.session.execute(text("SELECT count(*) FROM menaje WHERE nombre='IA prueba'")).scalar(), 0)
         self.assertEqual(self.perform(identity, confirmar=False).status_code, 400)
@@ -103,9 +103,9 @@ class AssistantIntegrationTests(unittest.TestCase):
         self.assertEqual(self.perform(r.json['borrador']['id_borrador']).status_code, 409)
 
     def test_native_validation_does_not_mark_failed_write_as_success(self):
-        # The service rejects a duplicate. Confirmation cannot circumvent it.
-        db.session.execute(text("INSERT INTO menaje(nombre) VALUES('IA prueba')")); db.session.commit()
+        # A conflict can appear after the initial validation.
         r = self.prepare(); identity = r.json['borrador']['id_borrador']
+        db.session.execute(text("INSERT INTO menaje(nombre) VALUES('IA prueba')")); db.session.commit()
         response = self.perform(identity)
         self.assertEqual(response.status_code, 409, response.json)
         self.assertEqual(db.session.execute(text('SELECT estado FROM asistente_ia_borrador WHERE id=:id'), {'id': identity}).scalar(), 'FALLIDO')
@@ -115,8 +115,7 @@ class AssistantIntegrationTests(unittest.TestCase):
         with patch('app.multiagente.api.provider.respond', side_effect=[proposal(),
                 [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Tu perfil no permite crear menajes.'}]}]]):
             r = self.client.post('/api/asistente-ia/preparar', headers=self.headers, json={'instruccion': 'Crear menaje'})
-        self.assertEqual(r.status_code, 200, r.json)
-        self.assertIsNone(r.json['borrador'])
+        self.assertEqual(r.status_code, 403, r.json)
         self.assertEqual(db.session.execute(text('SELECT count(*) FROM asistente_ia_borrador')).scalar(), 0)
 
     def test_query_uses_scoped_native_route_and_strips_personal_fields(self):
@@ -133,12 +132,12 @@ class AssistantIntegrationTests(unittest.TestCase):
 
     def test_catalog_agent_receives_only_catalog_tools(self):
         answer = [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'Consulta terminada.'}]}]
-        with patch('app.multiagente.api.provider.respond', side_effect=[answer]) as model:
+        with patch('app.multiagente.api.provider.respond', return_value=answer) as model:
             response = self.client.post('/api/asistente-ia/preparar', headers=self.headers,
                 json={'instruccion': 'Consulta promociones'})
         self.assertEqual(response.status_code, 200, response.json)
-        self.assertEqual(response.json['agente'], 'carta_recetas')
-        names = {tool['name'] for tool in model.call_args.args[1]}
+        self.assertEqual(response.json['agente'], 'promociones')
+        names = {tool['name'] for call_args in model.call_args_list for tool in call_args.args[1]}
         self.assertIn('consultar', names)
         self.assertIn('preparar_cambio', names)
         self.assertNotIn('consultar_inventario', names)
@@ -146,7 +145,8 @@ class AssistantIntegrationTests(unittest.TestCase):
     def test_agent_directory_is_only_visible_to_system_admin(self):
         response = self.client.get('/api/asistente-ia/agentes', headers=self.headers)
         self.assertEqual(response.status_code, 200, response.json)
-        self.assertEqual({agent['id'] for agent in response.json['agentes']}, {'carta_recetas', 'inventario'})
+        self.assertTrue({'carta_recetas', 'inventario', 'menajes', 'promociones'}.issubset(
+            {agent['id'] for agent in response.json['agentes']}))
         catalog = next(agent for agent in response.json['agentes'] if agent['id'] == 'carta_recetas')
         self.assertTrue(catalog['skills'][0]['contenido'])
         self.assertIn('orquestador', catalog['relaciones'])
@@ -166,7 +166,7 @@ class AssistantIntegrationTests(unittest.TestCase):
         self.assertEqual(response.json['consultas'][0]['recurso'], 'stock')
         names = {tool['name'] for tool in model.call_args.args[1]}
         self.assertIn('consultar_inventario', names)
-        self.assertIn('preparar_cambio', names)
+        self.assertNotIn('preparar_cambio', names)
         self.assertNotIn('formulario', names)
         self.assertNotIn('consultar', names)
 
@@ -210,20 +210,24 @@ class AssistantIntegrationTests(unittest.TestCase):
         data = {'id_item_carta': None, 'nombre_item': 'IA bebida', 'tipo_item': 'DIRECTO',
                 'id_categoria_carta': 9995, 'contenido': 1, 'unidad': 'UNI', 'id_menaje': mid,
                 'precio': 10, 'activo': True}
-        r = self.prepare(proposal('presentaciones', data=data)); self.assertEqual(r.status_code, 200, r.json)
+        r = self.prepare(proposal('presentaciones', data=data), instruccion='Crear presentación IA bebida')
+        self.assertEqual(r.status_code, 200, r.json)
         self.assertIn('IA categoria', r.json['borrador']['vista']['id_categoria_carta'])
         saved = self.perform(r.json['borrador']['id_borrador']); self.assertEqual(saved.status_code, 200, saved.json)
         pid = saved.json['id_presentacion_venta']
         recipe = {'id_presentacion_venta': pid, 'instrucciones': 'Servir',
                   'componentes': [{'tipo_componente': 'PRODUCTO', 'id': 1, 'cantidad': 1}], 'grupo_salsa': None}
-        r = self.prepare(proposal('recetas', data=recipe)); self.assertEqual(r.status_code, 200, r.json)
+        r = self.prepare(proposal('recetas', data=recipe), instruccion='Crear receta para IA bebida')
+        self.assertEqual(r.status_code, 200, r.json)
         saved = self.perform(r.json['borrador']['id_borrador']); self.assertEqual(saved.status_code, 200, saved.json)
         rid = saved.json['id_receta']
-        r = self.prepare(proposal('presentaciones', 'editar', pid, {'precio': 12.5}))
+        r = self.prepare(proposal('presentaciones', 'editar', pid, {'precio': 12.5}),
+                         instruccion='Editar precio de la presentación IA bebida')
         self.assertEqual(r.status_code, 200, r.json)
         self.assertEqual(r.json['borrador']['datos']['nombre_item'], 'IA bebida')
         self.assertEqual(self.perform(r.json['borrador']['id_borrador']).status_code, 200)
-        r = self.prepare(proposal('recetas', 'editar', rid, {'instrucciones': 'Servir frio'}))
+        r = self.prepare(proposal('recetas', 'editar', rid, {'instrucciones': 'Servir frio'}),
+                         instruccion='Editar instrucciones de la receta IA bebida')
         self.assertEqual(r.status_code, 200, r.json)
         self.assertEqual(r.json['borrador']['datos']['componentes'][0]['cantidad'], 1)
         self.assertEqual(self.perform(r.json['borrador']['id_borrador']).status_code, 200)

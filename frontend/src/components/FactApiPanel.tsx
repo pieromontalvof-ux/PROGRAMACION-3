@@ -1,6 +1,7 @@
 import { API_BASE_URL } from '../config'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
+import {Clock, CodeXml, Download, Eye, FileText, Printer, X} from 'lucide-react'
 import {FactApiPdfPreview} from './FactApiPdfPreview'
 import './FactApiPanel.css'
 
@@ -17,12 +18,14 @@ export function FactApiProgress({label, value, className = ''}:{label:string;val
   </div>
 }
 
-export function FactApiPanel({origin,source,token,salon=false,showAvailability=false,showProgress=false,previewTarget,previewModal=false,autoPreviewFormat}:{
+export function FactApiPanel({origin,source,token,salon=false,showAvailability=false,showProgress=false,previewTarget,previewModal=false,autoPreviewFormat,journalLayout=false,receiptLabel}:{
   origin:'VENTA'|'COMPRA';source:number;token?:string;salon?:boolean;showAvailability?:boolean
   showProgress?: boolean
   previewTarget?: HTMLDivElement | null
   previewModal?: boolean
   autoPreviewFormat?: 'A4' | '80mm'
+  journalLayout?: boolean
+  receiptLabel?: string
 }) {
   const [status,setStatus]=useState<Status|null>(null)
   const [loadedScope,setLoadedScope]=useState('')
@@ -117,39 +120,48 @@ export function FactApiPanel({origin,source,token,salon=false,showAvailability=f
   }
   const operation=status.operaciones[0]
   const archivos=operation?.archivos ?? []
+  const receiptReady=!!receiptLabel&&!operation?.obsoleto&&operation?.estado==='COMPLETADO'&&archivos.some(file=>file.formato!=='XML')
+  const receiptPending=!!receiptLabel&&!operation?.obsoleto&&pendingStates.has(operation?.estado ?? '')
+  const resumenCompacto=journalLayout&&!operation?.obsoleto&&operation?.estado==='COMPLETADO'&&archivos.length>0
   const progress = operation?.estado === 'COMPLETADO' && archivos.length ? 100 : progressByState[operation?.estado ?? '']
   const visto=preview?.scope===scope ? archivos.find(file=>file.id===preview.id)
     : autoPreviewFormat&&!operation?.obsoleto&&operation?.estado==='COMPLETADO'
       ? archivos.find(file=>file.formato===autoPreviewFormat) : undefined
   const formato=(value:string)=>value==='XML'?'XML':value==='80mm'?'ticket de 80 mm':'PDF '+value
+  const nombreFormato=(value:string)=>value==='80mm'?'Ticket de 80 mm':formato(value)
   function cerrarVista(){
     dialogRef.current?.close?.()
     setPreview({scope,id:''})
     previewButton.current?.focus({preventScroll:true})
   }
-  const acciones=(enModal=false)=><div className="fact-api-actions">
-    <div role="group" aria-label="Vista previa">{archivos.filter(file=>file.formato!=='XML').map(file=><button type="button" key={file.id}
+  const acciones=(enModal=false)=>{
+    const compacto=(journalLayout||receiptReady)&&!enModal
+    return <div className={'fact-api-actions'+(compacto&&journalLayout?' fact-api-actions--journal':'')}>
+    <div role="group" aria-label="Vista previa">{compacto&&<strong>Ver</strong>}{archivos.filter(file=>file.formato!=='XML').map(file=><button type="button" key={file.id}
+      aria-label={'Ver '+formato(file.formato)}
       aria-pressed={visto?.id===file.id} onClick={event=>{
         if(!enModal)previewButton.current=event.currentTarget
         setPreview({scope,id:file.id})
-      }}>Ver {formato(file.formato)}</button>)}</div>
-    <div role="group" aria-label="Descargas">{archivos.map(file=><button type="button" disabled={busy}
-      key={file.id} onClick={()=>void download(file)}>Descargar {formato(file.formato)}</button>)}</div>
-  </div>
+      }}>{compacto?<>{file.formato==='80mm'?<Eye aria-hidden="true"/>:<FileText aria-hidden="true"/>}{nombreFormato(file.formato)}</>:'Ver '+formato(file.formato)}</button>)}</div>
+    <div role="group" aria-label="Descargas">{compacto&&<strong>Descargar</strong>}{archivos.map(file=><button type="button" disabled={busy}
+      key={file.id} aria-label={'Descargar '+formato(file.formato)} onClick={()=>void download(file)}>{compacto?<>{receiptReady?(file.formato==='XML'?<CodeXml aria-hidden="true"/>:file.formato==='80mm'?<Printer aria-hidden="true"/>:<FileText aria-hidden="true"/>):<Download aria-hidden="true"/>}{nombreFormato(file.formato)}</>:'Descargar '+formato(file.formato)}</button>)}</div>
+    </div>
+  }
   const archivo=visto&&<FactApiPdfPreview key={visto.id} url={`${base}/archivos/${visto.id}`} token={auth} format={formato(visto.formato)}/>
   const visor=visto && <div className="fact-api-preview-section">
     <div className="fact-api-preview-toolbar">
-      <strong>{formato(visto.formato)}</strong>
-      <button type="button" onClick={cerrarVista}>Cerrar vista previa</button>
+      <strong>{receiptLabel&&'Vista previa · '}{nombreFormato(visto.formato)}</strong>
+      <button type="button" onClick={cerrarVista}>{receiptLabel&&<X aria-hidden="true"/>}Cerrar vista previa</button>
     </div>
     {archivo}
   </div>
-  return <section className="fact-api-panel" aria-label="Documento fact_api">
-    <div className="fact-api-heading"><strong>{origin==='VENTA'?'Comprobante':'Factura recibida'}</strong>
-      <span>{origin==='VENTA'?'Sin validez tributaria':'Original del proveedor y representación interna'}</span></div>
-    {operation?<><p role="status">{operation.obsoleto?'Documento histórico de una fuente modificada o anulada':names[operation.estado]??operation.estado}{operation.numero?` · ${operation.numero}`:''}</p>
+  return <section className={'fact-api-panel'+(journalLayout?' fact-api-panel--journal':'')+(receiptReady?' fact-api-panel--receipt-ready':receiptPending?' fact-api-panel--receipt-pending':'')} aria-label="Documento fact_api">
+    {!receiptPending&&<div className="fact-api-heading"><strong>{receiptReady?receiptLabel:origin==='VENTA'?'Comprobante':'Factura recibida'}{(resumenCompacto||receiptReady)&&operation.numero?' · '+operation.numero:''}</strong>
+      <span>{origin==='VENTA'?'Sin validez tributaria':'Original del proveedor y representación interna'}</span></div>}
+    {operation?<><p role="status" className={resumenCompacto?'journal-sr-only':undefined}>{receiptPending&&<Clock aria-hidden="true"/>}{receiptReady&&<FileText aria-hidden="true"/>}{operation.obsoleto?'Documento histórico de una fuente modificada o anulada':receiptPending&&operation.estado==='PENDIENTE'?'Comprobante en cola':names[operation.estado]??operation.estado}{operation.numero&&!receiptReady?` · ${operation.numero}`:''}</p>
       {showProgress&&!operation.obsoleto&&progress!==undefined&&
         <FactApiProgress label={names[operation.estado]} value={progress}/>}
+      {receiptPending&&<p className="receipt-pending-note">La vista previa estará disponible cuando se genere el comprobante.</p>}
       {operation.ultimo_error&&<p>{operation.ultimo_error}</p>}
       {!!archivos.length&&<>
         {acciones()}

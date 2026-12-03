@@ -1,6 +1,7 @@
 """Immutable bridge payloads; prices in the POS include configured demo tax."""
 from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
+from app.core.calendario import ZONA_HORARIA_LIMA
 from app.modules.clientes.documentos import CODIGOS_SUNAT
 
 
@@ -23,7 +24,7 @@ def venta(row, config):
     moment=row['creado_en']
     if not isinstance(moment,datetime):
         moment=datetime.fromisoformat(str(moment).replace('Z','+00:00'))
-    fecha=moment.astimezone(timezone(timedelta(hours=-5))).date() if moment.tzinfo else moment.date()
+    fecha=moment.astimezone(ZONA_HORARIA_LIMA).date() if moment.tzinfo else moment.date()
     tax = Decimal(str(config['tasa_igv']))
     lines = []
     for line in row['comprobante']['lineas']:

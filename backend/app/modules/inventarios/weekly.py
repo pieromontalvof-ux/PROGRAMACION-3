@@ -1,8 +1,10 @@
 """Read-only weekly purchasing capacity. Sales consumption only; no agent dependencies."""
 
 from sqlalchemy import bindparam, func, select
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_CEILING
+from app.core.calendario import ZONA_HORARIA_LIMA
+from app.core.config import Config
 
 
 def period(start, end):
@@ -28,13 +30,16 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
     pct = Decimal(str(porcentaje))
     if not pct.is_finite() or not 0 <= pct <= 1000:
         raise ValueError('El porcentaje debe estar entre 0 y 1000')
+    semanas_historicas = Config.INVENTARIO_SEMANAS_HISTORICAS
+    dias_historicos = semanas_historicas * 7
+    dias_cobertura = Config.INVENTARIO_COBERTURA_DIAS
     end = today-timedelta(days=1)
-    start = today-timedelta(days=28)
+    start = today-timedelta(days=dias_historicos)
     monday = today-timedelta(days=today.weekday())
-    weeks = [period(monday-timedelta(days=28-7*i), monday-timedelta(days=22-7*i)) for i in range(4)]
+    weeks = [period(monday-timedelta(days=dias_historicos-7*i), monday-timedelta(days=dias_historicos-6-7*i)) for i in range(semanas_historicas)]
     recent = period(today-timedelta(days=7), end)
     previous = period(today-timedelta(days=14), today-timedelta(days=8))
-    dates = [start+timedelta(days=i) for i in range(28)]
+    dates = [start+timedelta(days=i) for i in range(dias_historicos)]
     def day(value):
         return value.isoformat() if hasattr(value, 'isoformat') else str(value)
     coverage = {day(r['fecha']): r for r in coverage_daily}
@@ -43,7 +48,7 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
                 and row.get('cobros_con_inventario',0)==row.get('cobros',0))
     receipts = sum(coverage.get(day(d), {}).get('cobros', 0)>0 for d in dates)
     inventory = sum(observed(coverage.get(day(d), {})) for d in dates)
-    complete = inventory == 28
+    complete = inventory == dias_historicos
     def weekly_status(w):
         first=date.fromisoformat(w['desde'])
         records = [coverage.get(day(first+timedelta(days=i)), {}) for i in range(w['dias'])]
@@ -65,11 +70,11 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
                    semanas=[dict(**w, cantidad=total(w), estado_historial=weekly_status(w)) for w in weeks])
     consumption = {}
     weekday_consumption = {}
-    coverage_start=today-timedelta(days=20)
+    coverage_start=today-timedelta(days=dias_cobertura)
     coverage_consumption={}
     observed_consumption={}
-    observed_days=sum(observed(coverage.get(day(coverage_start+timedelta(days=i)),{})) for i in range(20))
-    coverage_complete=all(observed(coverage.get(day(coverage_start+timedelta(days=i)),{})) for i in range(20))
+    observed_days=sum(observed(coverage.get(day(coverage_start+timedelta(days=i)),{})) for i in range(dias_cobertura))
+    coverage_complete=all(observed(coverage.get(day(coverage_start+timedelta(days=i)),{})) for i in range(dias_cobertura))
     for row in consumption_daily:
         if start.isoformat()<=day(row['fecha'])<=end.isoformat():
             key = row['id_producto']
@@ -90,20 +95,23 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
         stock = Decimal(str(row.get('stock_actual') or 0))
         pack = Decimal(str(row.get('presentacion') or 1))
         if pack<=0: pack=Decimal(1)
-        # Each weekday has four historical observations; sum the requested future days.
+        # Average each weekday over the configured historical weeks.
         weekdays = weekday_consumption.get(row['id_producto'], {})
-        forecast = sum((weekdays.get((today+timedelta(days=i)).weekday(), Decimal(0))/4 for i in range(dias)), Decimal(0))
+        forecast = sum((weekdays.get((today+timedelta(days=i)).weekday(), Decimal(0))/semanas_historicas for i in range(dias)), Decimal(0))
         projected = forecast*(1+pct/100) if complete and row.get('stock_actual') is not None else None
-        projected_week = amount/4*(1+pct/100) if projected is not None else None
+        projected_week = amount/semanas_historicas*(1+pct/100) if projected is not None else None
         net = max(Decimal(0), projected-stock) if projected is not None else None
         packages = int((net/pack).to_integral_value(rounding=ROUND_CEILING)) if net is not None else None
-        daily = coverage_consumption.get(row['id_producto'],Decimal(0))/20 if coverage_complete and row.get('stock_actual') is not None else None
+        daily = coverage_consumption.get(row['id_producto'],Decimal(0))/dias_cobertura if coverage_complete and row.get('stock_actual') is not None else None
         # Read-only fallback, never used for authoritative purchase quantities.
         observed_daily=observed_consumption.get(row['id_producto'],Decimal(0))/observed_days if observed_days else None
         row.update(dias_observados_cobertura=observed_days,
                    consumo_diario_observado=float(observed_daily) if observed_daily is not None else None,
                    cobertura_provisional_dias=float(stock/observed_daily) if observed_daily and row.get('stock_actual') is not None and stock>=0 else None)
-        row.update(consumo_ventas_28_dias=float(amount), consumo_diario=float(daily) if daily is not None else None,
+        # Keep the documented legacy field when the historical window is still 28 days.
+        if dias_historicos == 28:
+            row['consumo_ventas_28_dias'] = float(amount)
+        row.update(consumo_ventas_historico=float(amount), consumo_diario=float(daily) if daily is not None else None,
                    consumo_proyectado=float(projected) if projected is not None else None,
                    consumo_proyectado_7_dias=float(projected_week) if projected_week is not None else None,
                    cantidad_sin_redondear=float(net) if net is not None else None,
@@ -128,7 +136,7 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
                               dias_con_inventario=inventory,dias_requeridos=28,historial_completo=complete,
                               fechas_sin_registro=[day(d) for d in dates if not observed(coverage.get(day(d),{}))],
                               cobertura_completa=coverage_complete,
-                              fechas_sin_registro_cobertura=[day(coverage_start+timedelta(days=i)) for i in range(20)
+                              fechas_sin_registro_cobertura=[day(coverage_start+timedelta(days=i)) for i in range(dias_cobertura)
                                   if not observed(coverage.get(day(coverage_start+timedelta(days=i)),{}))],
                               metodologia=f'Consumo de ventas cobradas: cuatro observaciones por día de semana; {dias} días desde hoy. '
                               'Los cierres sin cobros son cero observado; sin cierre ni cobros vinculados el día es desconocido. '
@@ -139,9 +147,12 @@ def calculate(today, items_daily, consumption_daily, products, coverage_daily, p
 def report(local, today=None, porcentaje=0, dias=7):
     dias = validate_days(dias)
     from .operativo import filas, serial
-    today = today or datetime.now(timezone(timedelta(hours=-5))).date()
+    today = today or datetime.now(ZONA_HORARIA_LIMA).date()
     monday = today-timedelta(days=today.weekday())
-    params = dict(local=local, desde=min(today-timedelta(days=28),monday-timedelta(days=28)), hasta=today-timedelta(days=1))
+    dias_historicos = Config.INVENTARIO_SEMANAS_HISTORICAS * 7
+    base = min(monday - timedelta(days=dias_historicos),
+               today - timedelta(days=max(Config.INVENTARIO_COBERTURA_DIAS, 14)))
+    params = dict(local=local, desde=base, hasta=today-timedelta(days=1))
     coverage = filas(select(func.public.inv_weekly_report_1(bindparam('local'), bindparam('desde'), bindparam('hasta')).table_valued(
         'fecha', 'cobros', 'cobros_con_inventario', 'jornada_cerrada'
     )),params)

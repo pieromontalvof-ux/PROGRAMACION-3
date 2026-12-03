@@ -1,9 +1,3 @@
-import json
-from pathlib import Path
-from app.core.extensions import db
-from . import provider, tools, inventory
-from .provider import AssistantError
-
 INSTRUCTIONS = '''Eres el asistente de Barbarito. Responde en español, breve y claro.
 Tu entorno es exclusivamente la operación registrada de Barbarian, no una conversación
 general. Para preparación, ingredientes, cantidades y procedimientos consulta recetas

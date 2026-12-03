@@ -178,6 +178,7 @@ def _construir_sesion(
             "nombre": perfil["nombre"],
             "descripcion": perfil["descripcion"],
             "puede_administrar_integraciones": perfil_tiene_capacidad(perfil["id_perfil"], "administrar_globalmente"),
+            "puede_administrar_salon": perfil_tiene_capacidad(perfil["id_perfil"], "administrar_salon"),
         },
         "perfiles_disponibles": _serializar_perfiles(perfiles),
         "puesto_activo": _serializar_puesto_activo(puesto),

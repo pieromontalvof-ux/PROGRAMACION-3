@@ -64,6 +64,7 @@ try:
         c.execute(text('''DO $$ DECLARE tabla text; restriccion record; BEGIN
                     FOREACH tabla IN ARRAY ARRAY['producto','subproducto','presentacion_venta',
                         'subproducto_detalle','receta_detalle','grupo_salsa_opcion'] LOOP
+                        EXECUTE format('DROP TRIGGER IF EXISTS tr_validar_unidad_contexto ON public.%I',tabla);
                         FOR restriccion IN SELECT conname FROM pg_constraint
                             WHERE conrelid=format('public.%I',tabla)::regclass
                             AND (conname='fk_'||tabla||'_unidad_medida' OR
@@ -72,7 +73,14 @@ try:
                         END LOOP;
                     END LOOP;
                 END $$'''))
+        c.execute(text('DROP VIEW IF EXISTS public.unidad_medida_catalogo_inicializado'))
+        c.execute(text('DROP TABLE IF EXISTS public.unidad_medida_alias, public.unidad_medida_contexto'))
         c.execute(text('DROP TABLE IF EXISTS unidad_medida CASCADE'))
+        for archivo in ('20261010_unidades_unece.sql', '20261126_catalogo_unidades.sql',
+                        '20261126_estandar_unidades.sql'):
+            unidades_sql = (ROOT / 'database/migrations' / archivo).read_text(encoding='utf-8')
+            c.exec_driver_sql(unidades_sql.replace('BEGIN;', '').replace('COMMIT;', ''),
+                              execution_options={'no_parameters': True})
         # La copia contiene SOLO esquema, sin datos reales. Reproducir aquí el
         # estado anterior permite verificar también la migración del nuevo libro.
         if c.execute(text("SELECT to_regclass('public.inventario_evento')")).scalar():
@@ -97,6 +105,13 @@ try:
                 ALTER TABLE orden_compra_detalle ALTER COLUMN id_proveedor DROP NOT NULL;
                 CREATE INDEX ix_inventario_local_fecha ON inventario_cierre(id_local,fecha_inventario);
             '''))
+        c.execute(text('DROP TRIGGER IF EXISTS tr_validar_movimiento_motivo ON public.movimiento_inventario'))
+        c.execute(text('DROP TABLE IF EXISTS public.movimiento_motivo'))
+        c.execute(text('DROP TABLE IF EXISTS public.recepcion_motivo_correccion'))
+        for archivo in ('20261126_motivos_movimiento.sql', '20261126_motivos_recepcion.sql'):
+            motivos_sql = (ROOT / 'database/migrations' / archivo).read_text(encoding='utf-8')
+            c.exec_driver_sql(motivos_sql.replace('BEGIN;', '').replace('COMMIT;', ''),
+                              execution_options={'no_parameters': True})
         c.execute(text(fixture))
         acceso = (ROOT / 'database/migrations/20261127_acceso_perfil_locales.sql').read_text(encoding='utf-8')
         c.execute(text(acceso.replace('BEGIN;', '').replace('COMMIT;', '')))
@@ -105,7 +120,7 @@ try:
         c.execute(text(funciones.replace('BEGIN;', '').replace('COMMIT;', '')))
         c.execute(text("INSERT INTO perfiles(id_perfil,nombre,descripcion) VALUES(3,'Supervisor','Prueba'),(4,'Miembro','Prueba') ON CONFLICT DO NOTHING"))
         # El volcado temporal trae las tablas de permisos sin sus filas iniciales.
-        c.exec_driver_sql('DROP TABLE IF EXISTS public.permiso_recurso, public.menu_requiere_perfil_operativo, public.perfil_capacidad')
+        c.exec_driver_sql('DROP TABLE IF EXISTS public.permiso_recurso, public.menu_requiere_perfil_operativo, public.perfil_capacidad, public.permiso_accion')
         capacidades_sql = (ROOT / 'database/migrations/20261127_capacidades_perfil.sql').read_text(encoding='utf-8')
         c.exec_driver_sql(capacidades_sql.replace('BEGIN;', '').replace('COMMIT;', ''),
                           execution_options={'no_parameters': True})
@@ -208,10 +223,20 @@ try:
                           execution_options={'no_parameters': True})
     with engine.begin() as c:
         funciones_salon = (ROOT / 'database/migrations/20261127_funciones_salon.sql').read_text(encoding='utf-8')
-        # Esta etapa todav?a no tiene jornadas ni sus columnas en los cobros.
+        # Keep the payment contract available before enabling shift assignment.
+        c.execute(text('ALTER TABLE public.salon_cobro ADD COLUMN IF NOT EXISTS id_jornada bigint'))
         c.exec_driver_sql('SET LOCAL check_function_bodies = off')
         c.exec_driver_sql(funciones_salon.replace('BEGIN;', '').replace('COMMIT;', ''),
                           execution_options={'no_parameters': True})
+        c.exec_driver_sql('RESET check_function_bodies')
+        facturacion_sql = (ROOT / 'database/migrations/20261127_funciones_facturacion.sql').read_text(encoding='utf-8')
+        c.exec_driver_sql(facturacion_sql.replace('BEGIN;', '').replace('COMMIT;', ''),
+                          execution_options={'no_parameters': True})
+        for archivo in ('20261124_ai_quotas.sql', '20261128_ia_funciones_cuota.sql',
+                        '20261128_ia_funciones_borrador.sql'):
+            ia_sql = (ROOT / 'database/migrations' / archivo).read_text(encoding='utf-8')
+            c.exec_driver_sql(ia_sql.replace('BEGIN;', '').replace('COMMIT;', ''),
+                              execution_options={'no_parameters': True})
     engine.dispose()
     env = {**local_env, 'DATABASE_URL': test_url, 'LOCAL_SCOPE_TEST_DB': '1'}
     patterns = sys.argv[1:]
@@ -234,10 +259,16 @@ try:
     with engine.begin() as c:
         assert c.execute(text('SELECT current_database()')).scalar_one() == 'barbarito_test'
         c.execute(text("INSERT INTO perfiles(id_perfil,nombre,descripcion) VALUES(3,'Supervisor','Prueba'),(4,'Miembro','Prueba') ON CONFLICT DO NOTHING"))
+        c.execute(text('ALTER TABLE public.salon_cobro DROP COLUMN id_jornada'))
     with engine.connect() as c:
         migration = (ROOT / 'database/migrations/20260926_jornadas_conteos.sql').read_text(encoding='utf-8')
         c.execute(text(migration.replace("current_database()<>'barbarito'", "current_database()<>'barbarito_test'")))
     with engine.begin() as c:
+        c.execute(text("""INSERT INTO public.permiso_recurso(recurso, id_opcion_menu)
+            VALUES ('cerrar_dia',36), ('mix_ventas',37), ('conteo_fisico',38)
+            ON CONFLICT (recurso) DO NOTHING"""))
+        c.execute(text("""INSERT INTO public.menu_requiere_perfil_operativo(id_opcion_menu)
+            VALUES (36), (37), (38) ON CONFLICT DO NOTHING"""))
         funciones = (ROOT / 'database/migrations/20261127_funciones_inventarios.sql').read_text(encoding='utf-8')
         c.exec_driver_sql(funciones.replace('BEGIN;', '').replace('COMMIT;', ''),
                           execution_options={'no_parameters': True})
@@ -264,6 +295,14 @@ try:
     (run_dir / 'inventory_assistant.log').write_text(result.stdout + result.stderr, encoding='utf-8')
     if result.returncode:
         raise RuntimeError('Fallo la suite del agente de inventario')
+    env['DEPLOYMENT_TEST_DB'] = '1'
+    result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests',
+                             '-p', 'test_fact_api_deployment.py', '-v'],
+        cwd=ROOT / 'backend', env=env, creationflags=flags, capture_output=True, text=True)
+    print(result.stdout + result.stderr, flush=True)
+    (run_dir / 'deployment.log').write_text(result.stdout + result.stderr, encoding='utf-8')
+    if result.returncode:
+        raise RuntimeError('Fallo la suite de despliegue con PostgreSQL temporal')
     print('Pruebas completadas en base temporal. Ningun registro real fue copiado o modificado.')
 finally:
     if started:

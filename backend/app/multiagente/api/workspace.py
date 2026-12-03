@@ -8,12 +8,14 @@ import base64
 import binascii
 import zlib
 from uuid import UUID
+from datetime import timedelta
 
 from sqlalchemy import (Table, Column, MetaData, Integer, BigInteger, DateTime,
-                        JSON, select, update, and_, func, inspect, text)
+                        JSON, Interval, select, update, and_, func, inspect, literal)
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from app.core.config import Config
 from app.core.extensions import db
 from . import drafts, forms, tools
 from .provider import AssistantError
@@ -386,8 +388,9 @@ def require_storage():
 
 
 def expires():
-    return (func.datetime('now', '+2 hours') if db.engine.dialect.name == 'sqlite'
-            else func.now() + text("interval '2 hours'"))
+    segundos = Config.ASISTENTE_FLUJO_SEGUNDOS
+    return (func.datetime('now', f'+{segundos} seconds') if db.engine.dialect.name == 'sqlite'
+            else func.now() + literal(timedelta(seconds=segundos), type_=Interval()))
 
 
 def save(session, snapshot, revision):

@@ -62,8 +62,10 @@ class QuotaIntegrationTests(unittest.TestCase):
         self.app = create_app()
         self.app.config['JWT_SECRET_KEY'] = 'quota-tests-secret-longer-than-32-characters'
         self.ctx = self.app.app_context(); self.ctx.push()
-        sql = (Path(__file__).resolve().parents[2] / 'database/migrations/20261124_ai_quotas.sql').read_text(encoding='utf-8')
-        db.session.execute(text(sql.replace('BEGIN;', '').replace('COMMIT;', '')))
+        migrations = Path(__file__).resolve().parents[2] / 'database/migrations'
+        for name in ('20261124_ai_quotas.sql', '20261128_ia_funciones_cuota.sql'):
+            sql = (migrations / name).read_text(encoding='utf-8')
+            db.session.execute(text(sql.replace('BEGIN;', '').replace('COMMIT;', '')))
         db.session.execute(text('DELETE FROM ia_consumo; DELETE FROM ia_cuota_usuario; DELETE FROM ia_cuota_auditoria; UPDATE ia_cuota_config SET activo=false, diario=NULL,mensual=NULL,global_diario=NULL,global_mensual=NULL'))
         db.session.commit()
 

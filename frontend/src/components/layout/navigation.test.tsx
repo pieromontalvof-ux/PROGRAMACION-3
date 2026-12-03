@@ -31,7 +31,9 @@ describe('navigation usability', () => {
   it('groups conversation and administration links under Assistant IA for administrators', () => {
     setup()
     const auth = vi.mocked(useAuth).getMockImplementation()!()
-    vi.mocked(useAuth).mockReturnValue({ ...auth, perfilActivo: { id_perfil: 1, nombre: 'Administrador', descripcion: '' } })
+    vi.mocked(useAuth).mockReturnValue({ ...auth, perfilActivo: {
+      id_perfil: 1, nombre: 'Administrador', descripcion: '', puede_administrar_integraciones: true,
+    } })
     render(<MemoryRouter initialEntries={['/home/asistente-ia/archivos']}><Sidebar abiertoEnMovil={false} cerrarEnMovil={() => {}} /></MemoryRouter>)
     expect(screen.getByRole('button', { name: 'Asistente IA' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Conversación' }).getAttribute('href')).toBe('/home/asistente-ia')

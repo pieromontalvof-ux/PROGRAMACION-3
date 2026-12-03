@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {useNavigate, useParams} from 'react-router-dom'
-import {CreditCard, Banknote, ReceiptText, CheckCircle2} from 'lucide-react'
+import {CreditCard, Banknote, ReceiptText, CheckCircle2, Contact, Save, Search} from 'lucide-react'
 import {salonApi} from '../../services/salonService'
 import { useAuth } from '../../context/authState'
 import {documentNames, money, resumenReposiciones, type Receipt, type ReceiptLine} from './receipt'
@@ -30,6 +30,7 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
   const [previewTarget,setPreviewTarget]=useState<HTMLDivElement|null>(null)
   const [type,setType]=useState('BOLETA')
   const [method,setMethod]=useState('')
+  const [previewFormat,setPreviewFormat]=useState<'A4'|'80mm'>('A4')
   const [document,setDocument]=useState('')
   const [tipoDocumento,setTipoDocumento]=useState<TipoDocumentoCliente>('DNI')
   const formatoDocumento=documentosCliente[tipoDocumento]
@@ -149,26 +150,37 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
     sessionStorage.removeItem('salon_token');logout();navigate('/login',{replace:true})
   }
   const regresarAlSalon=()=>navigate('/salon',{replace:true})
-  const comprobante=receipt ? <>
-    <p className="payment-success"><CheckCircle2 size={20}/>Cobro registrado</p>
-    <p className="payment-note">Mesa {receipt.mesa} · {money(receipt.total)} · {receipt.metodo === 'EFECTIVO' ? 'Efectivo' : 'Tarjeta'}{receipt.prueba && ' · Venta simulada'}</p>
-    <FactApiPanel key={receipt.id} origin="VENTA" source={receipt.id} salon showAvailability showProgress previewTarget={previewTarget} autoPreviewFormat="A4"/>
-  </> : null
+  const resumenCobro=receipt&&<div className="payment-confirmation">
+    <CheckCircle2 aria-hidden="true"/>
+    <div><p className="payment-success">Cobro registrado</p>
+      <p>Mesa {receipt.mesa} · {receipt.metodo === 'EFECTIVO' ? 'Efectivo' : 'Tarjeta'}{receipt.prueba && ' · Venta simulada'}</p></div>
+    <strong>{money(receipt.total)}</strong>
+  </div>
+  const comprobante=receipt&&<FactApiPanel key={receipt.id} origin="VENTA" source={receipt.id} salon showAvailability showProgress
+    previewTarget={previewTarget} autoPreviewFormat={previewFormat} receiptLabel={documentNames[receipt.tipo] ?? 'Comprobante'}/>
   return <main className="salon-payment">
-    <header><div><span>SALÓN · {receipt?.local ?? account?.local ?? ''}</span><h1>{id ? 'Cobro y comprobante' : `Cobrar mesa ${mesa}`}</h1></div>
+    <header><div><span>Salón · {receipt?.local ?? account?.local ?? ''}</span><h1>{id ? 'Cobro y comprobante' : `Cobrar mesa ${mesa}`}</h1></div>
       <ReceiptText size={30}/></header>
     {error && <p className="payment-error" role="alert">{error}</p>}
     {!account && !receipt && !error && <p role="status">Cargando…</p>}
     {id ? receipt && <section className="payment-receipt payment-receipt-columns">
-      <div className="payment-receipt-info">{comprobante}</div>
+      <div className="payment-receipt-info">{resumenCobro}{comprobante}</div>
       <FactApiPreviewPane onTarget={setPreviewTarget}/>
     </section> : account && <div className="payment-workspace">
       <form id="payment-form" onSubmit={e=>{e.preventDefault();void emit()}}>
-        <fieldset disabled={busy}><legend>Tipo de comprobante</legend>
+        <fieldset className="payment-document" disabled={busy} aria-labelledby="payment-document-title"><h2 id="payment-document-title" className="payment-band">Tipo de comprobante</h2>
           <div className="payment-choices">{Object.entries(documentNames).map(([value,label])=><button key={value} type="button" aria-pressed={type===value}
             onClick={()=>{identityRequest.current++;setType(value);setTipoDocumento(value==='FACTURA'?'RUC':'DNI');setPersonType('NATURAL');setDocument('');setCustomer('');setEmail('');setTelefono('');setDireccion('');setSelectedCustomer(null);setCustomers([]);setCustomerNotice('')}}>{label}</button>)}</div>
           <p className="payment-note">Después de confirmar el cobro podrás descargar el comprobante de prueba en PDF A4 o ticket de 80 mm.</p>
+          <div className="payment-output">
+            <div><span>Moneda</span><strong>PEN – Soles</strong></div>
+            <label>Vista previa<select value={previewFormat} onChange={e=>setPreviewFormat(e.target.value==='80mm'?'80mm':'A4')}>
+              <option value="A4">PDF A4</option><option value="80mm">Ticket (80 mm)</option>
+            </select></label>
+          </div>
           {type!=='BOLETA' && <div className="payment-customer">
+            <h3 className="payment-band">Datos del cliente</h3>
+            <div className="payment-contact">
             {type==='BOLETA_ELECTRONICA'&&<label>Tipo de documento<select value={tipoDocumento} onChange={e=>{
               identityRequest.current++;setTipoDocumento(e.target.value as TipoDocumentoCliente);setDocument('')
               setPersonType('NATURAL');setCustomer('');setEmail('');setTelefono('');setDireccion('')
@@ -186,36 +198,34 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
               </p>}
             </div>
             <label>{tipoDocumento==='RUC' ? 'Razón social' : 'Nombres y apellidos'}<input required maxLength={200} value={customer} onChange={e=>{identityRequest.current++;setCustomer(e.target.value)}}/></label>
-            <div className="payment-contact">
+            {tipoDocumento==='RUC'&&<label>Tipo de persona<select value={personaDetectada??personType}
+                disabled={personaDetectada!==null} onChange={e=>setPersonType(e.target.value)}>
+                <option value="NATURAL">Persona natural con RUC</option><option value="JURIDICA">Persona jurídica</option>
+              </select></label>}
+            </div><div className="payment-contact">
               <label>Correo (opcional)<input inputMode="email" autoComplete="off" maxLength={200} value={email}
                 onChange={e=>setEmail(e.target.value)} /></label>
               <label>Celular o teléfono (opcional)<input type="tel" autoComplete="off" maxLength={40} value={telefono}
                 onChange={e=>setTelefono(e.target.value)} /></label>
-              <label className="payment-address">Dirección (opcional)<input autoComplete="off" maxLength={300} value={direccion}
+              <label>Dirección (opcional)<input autoComplete="off" maxLength={300} value={direccion}
                 onChange={e=>setDireccion(e.target.value)} /></label>
-              <p className="payment-note">Estos datos se usan en el comprobante. Pulsa Guardar cliente o Actualizar cliente para conservarlos en el directorio.</p>
+
             </div>
-            <div>
-              <button type="button" disabled={!directoryReady||customerBusy||!document} onClick={()=>void searchCustomers()}>Buscar cliente registrado</button>
-              {consultaIdentidad&&<button type="button" disabled={!identityReady||customerBusy||!formatoCompleto||rucIncorrecto} onClick={()=>void lookupIdentity()}>Consultar DNI/RUC</button>}
+            <div className="payment-customer-actions">
+              <button type="button" disabled={!directoryReady||customerBusy||!document} onClick={()=>void searchCustomers()}><Search aria-hidden="true"/>Buscar cliente registrado</button>
+              {consultaIdentidad&&<button type="button" disabled={!identityReady||customerBusy||!formatoCompleto||rucIncorrecto} onClick={()=>void lookupIdentity()}><Contact aria-hidden="true"/>Consultar DNI/RUC</button>}
               {consultaIdentidad&&!identityReady&&<p className="payment-note">Consulta externa pendiente de configurar el token de Factiliza. Puedes registrar al cliente manualmente.</p>}
-              {tipoDocumento==='RUC'&&<label>Tipo de persona<select value={personaDetectada??personType}
-                disabled={personaDetectada!==null} onChange={e=>setPersonType(e.target.value)}>
-                <option value="NATURAL">Persona natural con RUC</option><option value="JURIDICA">Persona jurídica</option>
-              </select></label>}
-              <button type="button" disabled={!directoryReady||customerBusy||!customer||!document} onClick={()=>void saveCustomer()}>{selectedCustomer?'Actualizar cliente':'Guardar cliente'}</button>
+
+              <button type="button" disabled={!directoryReady||customerBusy||!customer||!document} onClick={()=>void saveCustomer()}><Save aria-hidden="true"/>{selectedCustomer?'Actualizar cliente':'Guardar cliente'}</button>
               {!!customers.length&&<ul>{customers.filter(c=>c.tipo_documento===tipoDocumento).map(c=><li key={c.id_cliente}><button type="button" onClick={()=>{setSelectedCustomer(c.id_cliente);setCustomer(c.nombre);setDocument(c.numero_documento);setPersonType(c.tipo_persona);setEmail(c.email ?? '');setTelefono(c.telefono ?? '');setDireccion(c.direccion ?? '');setCustomers([])}}>{c.nombre} ? {c.numero_documento}</button></li>)}</ul>}
               {customerNotice&&<p role="status">{customerNotice}</p>}
             </div>
           </div>}
         </fieldset>
-        <fieldset disabled={busy}><legend>Método de pago</legend><div className="payment-choices">
-          <button type="button" aria-pressed={method==='TARJETA'} onClick={()=>setMethod('TARJETA')}><CreditCard size={23}/>Tarjeta</button>
-          <button type="button" aria-pressed={method==='EFECTIVO'} onClick={()=>setMethod('EFECTIVO')}><Banknote size={23}/>Efectivo</button>
-        </div><p className="payment-note">Selecciona el medio con el que recibiste el pago{method==='TARJETA' ? ' en el POS' : ''}.</p></fieldset>
+
         {!ready && <p role="alert" className="payment-error">La cuenta debe tener productos enviados y ningún borrador pendiente. Regresa a la mesa para revisarla.</p>}
       </form>
-      <aside className="payment-account"><span className="payment-eyebrow">RESUMEN DE LA CUENTA</span><h2>Mesa {account.mesa}</h2>
+      <aside className="payment-account"><h2 className="payment-band">Resumen de la cuenta</h2><h3>Mesa {account.mesa}</h3>
         <div className="payment-items">{account.lineas.filter(line => !line.id_barra_libre).map((line,i)=><article key={line.ids_lineas?.[0] ?? i}><div><strong>{line.cantidad} × {line.nombre}</strong><span>{money(line.cantidad*line.precio)}</span></div>
           {!!line.opciones.length && <small>{line.opciones.map(o=>o.nombre).join(', ')}</small>}
           {line.selecciones_promocion?.map((selection,index)=><small key={index}>Incluye {selection.nombre}{selection.opciones.length ? ` · Salsa: ${selection.opciones.map(o=>o.nombre).join(', ')}`:''}</small>)}
@@ -226,19 +236,26 @@ function PaymentWorkspace({mesa,id}:{mesa?:string;id?:string}) {
     </div>}
     {receipt&&!id&&<dialog ref={receiptDialog} className="payment-receipt-dialog" aria-labelledby="payment-receipt-title"
       onCancel={event=>{event.preventDefault();regresarAlSalon()}}>
-      <div className="payment-receipt-columns">
-        <div className="payment-receipt-info">
-          <h2 id="payment-receipt-title">Comprobante de la venta</h2>
-          {comprobante}
-          <div className="payment-dialog-actions"><button className="payment-exit" onClick={exit}>Salir</button>
-            <button className="payment-primary" onClick={regresarAlSalon}>Regresar al salón</button></div>
+      <header className="payment-receipt-heading"><ReceiptText aria-hidden="true"/><h2 id="payment-receipt-title">Comprobante de la venta</h2></header>
+      <div className="payment-receipt-content">
+        {resumenCobro}
+        <div className="payment-receipt-columns">
+          <div className="payment-receipt-info">{comprobante}</div>
+          <FactApiPreviewPane onTarget={setPreviewTarget}/>
         </div>
-        <FactApiPreviewPane onTarget={setPreviewTarget}/>
+        <footer className="payment-dialog-actions"><button className="payment-exit" onClick={exit}>Salir</button>
+          <button className="payment-primary" onClick={regresarAlSalon}>Regresar al salón</button></footer>
       </div>
     </dialog>}
     {busy&&!receipt&&<FactApiProgress className="payment-progress" label="Registrando el cobro" value={10}/>}
     <footer>{id ? <><button className="payment-exit" onClick={exit}>Salir</button><button className="payment-primary" onClick={regresarAlSalon}>Regresar al salón</button></>
-      : <><button disabled={busy} onClick={()=>navigate(`/salon/mesa/${mesa}`,{replace:true})}>Cancelar</button>
-        <button className="payment-primary" type="submit" form="payment-form" disabled={busy||!!receipt||!ready||!method}>{busy ? 'Registrando…' : 'Confirmar cobro'}</button></>}</footer>
+      : <>{account&&<fieldset className="payment-methods" disabled={busy||!!receipt} aria-labelledby="payment-method-title">
+        <strong id="payment-method-title">Método de pago</strong>
+        <div className="payment-choices">
+          <button type="button" aria-pressed={method==='TARJETA'} onClick={()=>setMethod('TARJETA')}><CreditCard size={23} aria-hidden="true"/>Tarjeta</button>
+          <button type="button" aria-pressed={method==='EFECTIVO'} onClick={()=>setMethod('EFECTIVO')}><Banknote size={23} aria-hidden="true"/>Efectivo</button>
+        </div>
+      </fieldset>}<div className="payment-footer-actions"><button disabled={busy} onClick={()=>navigate(`/salon/mesa/${mesa}`,{replace:true})}>Cancelar</button>
+        <button className="payment-primary" type="submit" form="payment-form" disabled={busy||!!receipt||!ready||!method}>{busy ? 'Registrando…' : 'Confirmar cobro'}</button></div></>}</footer>
   </main>
 }

@@ -1,11 +1,13 @@
 """Guided purchasing: read-only research before an explicitly chosen purchase margin."""
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 
 from flask import current_app
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from sqlalchemy import text
+from sqlalchemy import bindparam, func, select
 
+from app.core.calendario import ZONA_HORARIA_LIMA
+from app.core.config import Config
 from app.core.local_scope import ejecutar_local
 from app.multiagente.agents.compras import agent as purchase_agent
 from app.multiagente.agents.eventos import agent as event_agent
@@ -34,7 +36,7 @@ def load(token):
     if not isinstance(token, str) or len(token) > 30000:
         raise AssistantError('Flujo de compra inválido.', 400)
     try:
-        state = serializer().loads(token, max_age=7200)
+        state = serializer().loads(token, max_age=Config.ASISTENTE_FLUJO_SEGUNDOS)
     except (BadSignature, SignatureExpired):
         raise AssistantError('El flujo de compra venció o cambió. Inicia un nuevo pedido.', 409) from None
     if state['scope'] != drafts.scope():
@@ -43,9 +45,7 @@ def load(token):
 
 
 def last_order_date():
-    return ejecutar_local(text("""SELECT MAX(fecha_registro) FROM orden_compra
-        WHERE id_local=:id_local_actual
-        AND estado_orden_compra IN ('ENVIADA','RECEPCIONADA','RECEPCION_PARCIAL','CERRADA_INCOMPLETA')""")).scalar()
+    return ejecutar_local(select(func.public.ia_ultima_orden_enviada(bindparam('id_local_actual')))).scalar()
 
 
 def margin(instruction, bare=False):
@@ -96,7 +96,7 @@ def analyze(session, state, instruction, context, start=None, end=None):
     try:
         tools.authorize(session, 'demanda_rotacion')
         if start is not None:
-            today = datetime.now(timezone(timedelta(hours=-5))).date()
+            today = datetime.now(ZONA_HORARIA_LIMA).date()
             if end < start or end > today or (end - start).days > 366:
                 return answer(state, 'Indica un rango de hasta 367 días, sin fechas futuras. También puedes continuar al pedido.')
             instruction = (f'Analiza las ventas y el consumo desde {start} hasta {end}, inclusive. '
@@ -142,7 +142,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
             return result
         if state.get('dias_abastecimiento') is None:
             from .purchase_horizon import resolve as previous_period
-            today=datetime.now(timezone(timedelta(hours=-5))).date()
+            today=datetime.now(ZONA_HORARIA_LIMA).date()
             try:
                 confirmed=previous_period(state.get('solicitud',''),today)
             except ValueError:
@@ -155,7 +155,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
                 state['paso']='fechas_eventos_futuros'
         elif '?' not in instruction and not re.match(r'^(?:que|como|y si)\b',value) and re.search(r'\b(?:hasta|para|amplia|extiende)\b',value):
             from .purchase_horizon import resolve as supply_period
-            today=datetime.now(timezone(timedelta(hours=-5))).date()
+            today=datetime.now(ZONA_HORARIA_LIMA).date()
             try:
                 changed=supply_period(instruction,today)
             except ValueError:
@@ -164,7 +164,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
                 state['paso']='fechas_eventos_futuros'
                 state.pop('revision_completada',None)
         if state.get('hasta_abastecimiento') and state.get('paso')!='fechas_eventos_futuros':
-            remaining=(date.fromisoformat(state['hasta_abastecimiento'])-datetime.now(timezone(timedelta(hours=-5))).date()).days
+            remaining=(date.fromisoformat(state['hasta_abastecimiento'])-datetime.now(ZONA_HORARIA_LIMA).date()).days
             if remaining>0:
                 state['dias_abastecimiento']=remaining
             else:
@@ -182,7 +182,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
             state['margen'] = margin(instruction)
         if value != 'reintentar eventos':
             from .purchase_horizon import resolve,QUESTION
-            today = datetime.now(timezone(timedelta(hours=-5))).date()
+            today = datetime.now(ZONA_HORARIA_LIMA).date()
             try:
                 period = resolve(instruction, today, waiting=waiting_dates)
             except ValueError as error:
@@ -257,7 +257,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
         if start is None:
             return answer(state, 'No hay una orden enviada registrada para este local. Puedes analizar un periodo indicando sus fechas, consultar cobertura o continuar al pedido.')
         state['paso'] = 'analisis'
-        return analyze(session, state, instruction, context, start, datetime.now(timezone(timedelta(hours=-5))).date())
+        return analyze(session, state, instruction, context, start, datetime.now(ZONA_HORARIA_LIMA).date())
     if value == 'analizar cobertura del stock':
         return analyze(session, state, 'Analiza la cobertura del stock actual con los últimos 30 días de ventas y consumo. Explica cuánto podría durar, sin prometer fechas exactas.', context)
     dates = re.findall(r'\b\d{4}-\d{2}-\d{2}\b', instruction)
@@ -279,7 +279,7 @@ def handle(session, instruction, previous='', context='', token=None, *, interpr
             return answer(state, f'Usaré {chosen_margin}% de incremento cuando continúes al pedido. Puedes seguir consultando o continuar ahora.')
     if continuing or (state['paso'] == 'porcentaje' and chosen_margin is not None):
         if state.get('hasta_abastecimiento'):
-            today=datetime.now(timezone(timedelta(hours=-5))).date()
+            today=datetime.now(ZONA_HORARIA_LIMA).date()
             remaining=(date.fromisoformat(state['hasta_abastecimiento'])-today).days
             if remaining<=0:
                 from .purchase_horizon import QUESTION
